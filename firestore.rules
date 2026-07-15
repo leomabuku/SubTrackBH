@@ -1,0 +1,70 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function verifiedEmail() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdminEmail() {
+      return verifiedEmail() && request.auth.token.email == "leokmabuku@gmail.com";
+    }
+
+    function isBusinessAdmin(businessId) {
+      return isAdminEmail() && request.auth.uid == businessId;
+    }
+
+    function ownsEmail(data) {
+      return verifiedEmail() && data.subscriberEmail == request.auth.token.email;
+    }
+
+    match /businessDirectory/{alias} {
+      allow read: if signedIn();
+      allow create, update: if isAdminEmail()
+        && request.resource.data.adminEmail == "leokmabuku@gmail.com";
+      allow delete: if false;
+    }
+
+    match /businesses/{businessId}/subscribers/{subscriberId} {
+      allow read: if isBusinessAdmin(businessId) || ownsEmail(resource.data);
+      allow create, update: if isBusinessAdmin(businessId);
+      allow delete: if false;
+    }
+
+    match /businesses/{businessId}/{collectionName}/{documentId} {
+      allow read: if isBusinessAdmin(businessId)
+        || (collectionName in ["payments", "subscriptionWindows", "invoices", "receipts", "serviceEvents", "outages"]
+          && ownsEmail(resource.data));
+      allow create, update: if isBusinessAdmin(businessId);
+      allow delete: if false;
+    }
+
+    match /businesses/{businessId}/subscriberDevices/{subscriberUid} {
+      allow read: if isBusinessAdmin(businessId) || (signedIn() && request.auth.uid == subscriberUid);
+      allow create, update: if isBusinessAdmin(businessId)
+        || (verifiedEmail()
+          && request.auth.uid == subscriberUid
+          && request.resource.data.subscriberAuthUid == request.auth.uid
+          && request.resource.data.subscriberEmail == request.auth.token.email);
+      allow delete: if false;
+    }
+
+    match /businesses/{businessId}/supportTickets/{ticketId} {
+      allow read: if isBusinessAdmin(businessId) || ownsEmail(resource.data);
+      allow create: if verifiedEmail()
+        && request.resource.data.subscriberAuthUid == request.auth.uid
+        && request.resource.data.subscriberEmail == request.auth.token.email;
+      allow update: if isBusinessAdmin(businessId);
+      allow delete: if false;
+    }
+
+    match /businesses/{businessId}/{document=**} {
+      allow read, create, update: if isBusinessAdmin(businessId);
+      allow delete: if false;
+    }
+  }
+}

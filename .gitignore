@@ -1,0 +1,32 @@
+# Gradle and Android Studio
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+.externalNativeBuild/
+.cxx/
+captures/
+.DS_Store
+.codex-spreadsheet-inspect/
+
+# Signing and service credentials
+*.jks
+*.keystore
+keystore.properties
+**/google-services.json
+*firebase-adminsdk*.json
+service-account*.json
+client_secret_*.json
+secrets/
+.env
+.env.*
+!.env.example
+
+# Local logs and diagnostic output
+*.log
+files.txt
+
+# Backups, exports, and financial audit material can contain subscriber PII.
+subtrack-bh-backup-*.json
+audit/
