@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,15 +49,49 @@ fun LoginScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Card(modifier = Modifier.widthIn(max = 420.dp)) {
             Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("SubTrack BH Subscriber", style = MaterialTheme.typography.headlineSmall)
-                Text("Use the Google email linked to your subscriber profile.")
+                Text("SubTrack BH", style = MaterialTheme.typography.headlineSmall)
+                Text("Subscriber portal", style = MaterialTheme.typography.titleMedium)
+                Text("Sign in with the verified email linked to your internet account.")
+
+                OutlinedTextField(
+                    value = state.email,
+                    onValueChange = viewModel::onEmailChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Email address") },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = state.password,
+                    onValueChange = viewModel::onPasswordChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation()
+                )
                 Button(
+                    onClick = viewModel::submitEmailAccount,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isCloudBusy
+                ) { Text(if (state.isRegisterMode) "Create account" else "Sign in") }
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    androidx.compose.material3.TextButton(onClick = viewModel::toggleRegisterMode) {
+                        Text(if (state.isRegisterMode) "Use existing account" else "Create account")
+                    }
+                    androidx.compose.material3.TextButton(onClick = viewModel::sendPasswordReset) { Text("Reset password") }
+                }
+
+                HorizontalDivider()
+                OutlinedButton(
                     onClick = {
                         if (activity != null) scope.launch {
                             runCatching { GoogleCredentialClient.requestIdToken(activity) }
@@ -65,7 +103,15 @@ fun LoginScreen(
                     enabled = !state.isCloudBusy
                 ) { Text(if (state.isCloudBusy) "Connecting…" else "Continue with Google") }
 
-                Text("Offline fallback", style = MaterialTheme.typography.labelLarge)
+                OutlinedButton(
+                    onClick = { activity?.let(viewModel::signInWithApple) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isCloudBusy && activity != null
+                ) { Text("Continue with Apple") }
+
+                HorizontalDivider()
+                Text("Offline access", style = MaterialTheme.typography.labelLarge)
+                Text("Available only after the administrator has issued a secure subscriber PIN.", style = MaterialTheme.typography.bodySmall)
                 
                 if (state.changeRequiredSubscriberId == null) {
                     OutlinedTextField(
@@ -107,6 +153,7 @@ fun LoginScreen(
                     }
                 }
                 
+                state.noticeMessage?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                 state.errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }

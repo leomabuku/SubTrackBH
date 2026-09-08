@@ -91,9 +91,24 @@ class BackupManager {
         .put("id", id)
         .put("fullName", fullName)
         .put("phoneNumber", phoneNumber)
+        .put("subscriberEmail", subscriberEmail)
         .put("roomLabel", roomLabel)
+        .put("roomId", roomId)
         .put("planId", planId)
         .put("status", status.name)
+        .put("lifecycleStatus", lifecycleStatus.name)
+        .put("accessStatus", accessStatus.name)
+        .put("servicePolicyState", servicePolicyState.name)
+        .put("graceEndsAtMillis", graceEndsAtMillis)
+        .put("operatingPeriodId", operatingPeriodId)
+        .put("accessChangedAtMillis", accessChangedAtMillis)
+        .put("accessReason", accessReason)
+        .put("accessChangedBy", accessChangedBy)
+        .put("accessPausesBilling", accessPausesBilling)
+        .put("terminatedAtMillis", terminatedAtMillis)
+        .put("terminationReason", terminationReason)
+        .put("terminatedBy", terminatedBy)
+        .put("terminationNote", terminationNote)
         .put("joinDateMillis", joinDateMillis)
         .put("subscriptionStartDateMillis", subscriptionStartDateMillis)
         .put("installDateMillis", installDateMillis)
@@ -110,11 +125,17 @@ class BackupManager {
         .put("suspendedAtMillis", suspendedAtMillis)
         .put("suspendedRemainingDays", suspendedRemainingDays)
         .put("notes", notes)
+        .put("inactiveAt", inactiveAt)
+        .put("inactiveReason", inactiveReason)
+        .put("archivedBy", archivedBy)
+        .put("archiveNote", archiveNote)
         .putSync(remoteId, ownerId, syncStatus, lastSyncedAt, deletedAt, createdAt, updatedAt)
 
     private fun PaymentEntity.toJson(): JSONObject = JSONObject()
         .put("id", id)
         .put("subscriberId", subscriberId)
+        .put("packageId", packageId)
+        .put("invoiceId", invoiceId)
         .put("amount", amount)
         .put("expectedAmount", expectedAmount)
         .put("grossExpectedAmount", grossExpectedAmount)
@@ -128,19 +149,41 @@ class BackupManager {
         .put("balanceAfter", balanceAfter)
         .put("method", method.name)
         .put("reference", reference)
+        .put("receivedBy", receivedBy)
+        .put("oldExpiryDateMillis", oldExpiryDateMillis)
+        .put("newExpiryDateMillis", newExpiryDateMillis)
         .put("periodLabel", periodLabel)
         .put("paidAt", paidAt)
         .put("paymentDateSpecified", paymentDateSpecified)
+        .put("isConfirmed", isConfirmed)
+        .put("isVoided", isVoided)
+        .put("voidReason", voidReason)
+        .put("reversedAt", reversedAt)
+        .put("reversalTransactionId", reversalTransactionId)
         .put("notes", notes)
         .putSync(remoteId, ownerId, syncStatus, lastSyncedAt, deletedAt, createdAt, updatedAt)
 
     private fun ExpenseEntity.toJson(): JSONObject = JSONObject()
         .put("id", id)
+        .put("expenseNumber", expenseNumber)
         .put("title", title)
         .put("amount", amount)
         .put("category", category.name)
         .put("customCategory", customCategory)
+        .put("accountId", accountId)
+        .put("paymentMethod", paymentMethod.name)
+        .put("supplier", supplier)
+        .put("receiptPhotoUri", receiptPhotoUri)
+        .put("recurringExpense", recurringExpense)
+        .put("recurrenceType", recurrenceType.name)
+        .put("approvedBy", approvedBy)
+        .put("paidBy", paidBy)
+        .put("status", status.name)
         .put("spentAt", spentAt)
+        .put("isVoided", isVoided)
+        .put("voidReason", voidReason)
+        .put("reversedAt", reversedAt)
+        .put("reversalTransactionId", reversalTransactionId)
         .put("notes", notes)
         .putSync(remoteId, ownerId, syncStatus, lastSyncedAt, deletedAt, createdAt, updatedAt)
 
@@ -178,6 +221,11 @@ class BackupManager {
         .put("title", title)
         .put("body", body)
         .put("isDefault", isDefault)
+        .put("category", category.name)
+        .put("audience", audience.name)
+        .put("channel", channel.name)
+        .put("templateVersion", templateVersion)
+        .put("isUserModified", isUserModified)
         .putSync(remoteId, ownerId, syncStatus, lastSyncedAt, deletedAt, updatedAt, updatedAt)
 
     private fun ReminderLogEntity.toJson(): JSONObject = JSONObject()
@@ -218,6 +266,11 @@ class BackupManager {
         .put("dateStatus", dateStatus.name)
         .put("source", source.name)
         .put("sourceNotes", sourceNotes)
+        .put("isVoided", isVoided)
+        .put("voidReason", voidReason)
+        .put("voidedAt", voidedAt)
+        .put("voidBatchId", voidBatchId)
+        .put("operatingPeriodId", operatingPeriodId)
         .putSync(remoteId, ownerId, syncStatus, lastSyncedAt, deletedAt, createdAt, updatedAt)
 
     private fun PaymentAllocationEntity.toJson(): JSONObject = JSONObject()
@@ -267,9 +320,30 @@ class BackupManager {
         id = optLong("id", 0),
         fullName = optString("fullName"),
         phoneNumber = optString("phoneNumber"),
+        subscriberEmail = optString("subscriberEmail"),
         roomLabel = optString("roomLabel"),
+        roomId = longOrNull("roomId"),
         planId = longOrNull("planId"),
         status = enum("status", SubscriberStatus.PENDING),
+        lifecycleStatus = enum(
+            "lifecycleStatus",
+            if (enum("status", SubscriberStatus.PENDING) == SubscriberStatus.INACTIVE) SubscriberLifecycleStatus.TERMINATED else SubscriberLifecycleStatus.CURRENT
+        ),
+        accessStatus = enum(
+            "accessStatus",
+            if (enum("status", SubscriberStatus.PENDING) in setOf(SubscriberStatus.SUSPENDED, SubscriberStatus.DISCONNECTED, SubscriberStatus.DISCONNECTED_MANUALLY)) ServiceAccessStatus.BLOCKED else ServiceAccessStatus.CONNECTED
+        ),
+        servicePolicyState = enum("servicePolicyState", ServicePolicyState.ACTIVE),
+        graceEndsAtMillis = longOrNull("graceEndsAtMillis"),
+        operatingPeriodId = stringOrNull("operatingPeriodId"),
+        accessChangedAtMillis = longOrNull("accessChangedAtMillis"),
+        accessReason = optString("accessReason"),
+        accessChangedBy = optString("accessChangedBy"),
+        accessPausesBilling = optBoolean("accessPausesBilling", optBoolean("suspensionPausesCountdown", false)),
+        terminatedAtMillis = longOrNull("terminatedAtMillis") ?: longOrNull("inactiveAt"),
+        terminationReason = optString("terminationReason", optString("inactiveReason")),
+        terminatedBy = optString("terminatedBy", optString("archivedBy")),
+        terminationNote = optString("terminationNote", optString("archiveNote")),
         joinDateMillis = optLong("joinDateMillis", System.currentTimeMillis()),
         subscriptionStartDateMillis = optLong("subscriptionStartDateMillis", optLong("joinDateMillis", System.currentTimeMillis())),
         installDateMillis = longOrNull("installDateMillis"),
@@ -286,6 +360,10 @@ class BackupManager {
         suspendedAtMillis = longOrNull("suspendedAtMillis"),
         suspendedRemainingDays = if (has("suspendedRemainingDays") && !isNull("suspendedRemainingDays")) optInt("suspendedRemainingDays") else null,
         notes = optString("notes"),
+        inactiveAt = longOrNull("inactiveAt"),
+        inactiveReason = optString("inactiveReason"),
+        archivedBy = optString("archivedBy"),
+        archiveNote = optString("archiveNote"),
         remoteId = stringOrNull("remoteId"),
         ownerId = stringOrNull("ownerId"),
         syncStatus = enum("syncStatus", SyncState.PENDING_SYNC),
@@ -298,6 +376,8 @@ class BackupManager {
     private fun JSONObject.toPayment(): PaymentEntity = PaymentEntity(
         id = optLong("id", 0),
         subscriberId = optLong("subscriberId"),
+        packageId = longOrNull("packageId"),
+        invoiceId = longOrNull("invoiceId"),
         amount = optDouble("amount", 0.0),
         expectedAmount = optDouble("expectedAmount", optDouble("amount", 0.0)),
         grossExpectedAmount = optDouble("grossExpectedAmount", optDouble("expectedAmount", 0.0)),
@@ -311,9 +391,17 @@ class BackupManager {
         balanceAfter = optDouble("balanceAfter", 0.0),
         method = enum("method", PaymentMethod.CASH),
         reference = optString("reference"),
+        receivedBy = optString("receivedBy"),
+        oldExpiryDateMillis = longOrNull("oldExpiryDateMillis"),
+        newExpiryDateMillis = longOrNull("newExpiryDateMillis"),
         periodLabel = optString("periodLabel"),
         paidAt = optLong("paidAt", System.currentTimeMillis()),
         paymentDateSpecified = optBoolean("paymentDateSpecified", false),
+        isConfirmed = optBoolean("isConfirmed", true),
+        isVoided = optBoolean("isVoided", false),
+        voidReason = stringOrNull("voidReason"),
+        reversedAt = longOrNull("reversedAt"),
+        reversalTransactionId = longOrNull("reversalTransactionId"),
         notes = optString("notes"),
         remoteId = stringOrNull("remoteId"),
         ownerId = stringOrNull("ownerId"),
@@ -326,11 +414,25 @@ class BackupManager {
 
     private fun JSONObject.toExpense(): ExpenseEntity = ExpenseEntity(
         id = optLong("id", 0),
+        expenseNumber = optString("expenseNumber"),
         title = optString("title"),
         amount = optDouble("amount", 0.0),
         category = enum("category", ExpenseCategory.OTHER),
         customCategory = optString("customCategory"),
+        accountId = longOrNull("accountId"),
+        paymentMethod = enum("paymentMethod", PaymentMethod.CASH),
+        supplier = optString("supplier"),
+        receiptPhotoUri = stringOrNull("receiptPhotoUri"),
+        recurringExpense = optBoolean("recurringExpense", false),
+        recurrenceType = enum("recurrenceType", RecurrenceType.NONE),
+        approvedBy = optString("approvedBy"),
+        paidBy = optString("paidBy"),
+        status = enum("status", ExpenseStatus.PAID),
         spentAt = optLong("spentAt", System.currentTimeMillis()),
+        isVoided = optBoolean("isVoided", false),
+        voidReason = stringOrNull("voidReason"),
+        reversedAt = longOrNull("reversedAt"),
+        reversalTransactionId = longOrNull("reversalTransactionId"),
         notes = optString("notes"),
         remoteId = stringOrNull("remoteId"),
         ownerId = stringOrNull("ownerId"),
@@ -395,6 +497,11 @@ class BackupManager {
         title = optString("title"),
         body = optString("body"),
         isDefault = optBoolean("isDefault", false),
+        category = enum("category", TemplateCategory.GENERAL),
+        audience = enum("audience", TemplateAudience.SUBSCRIBER),
+        channel = enum("channel", TemplateChannel.ANY),
+        templateVersion = optInt("templateVersion", 1),
+        isUserModified = optBoolean("isUserModified", false),
         remoteId = stringOrNull("remoteId"),
         ownerId = stringOrNull("ownerId"),
         syncStatus = enum("syncStatus", SyncState.PENDING_SYNC),
@@ -455,6 +562,11 @@ class BackupManager {
         dateStatus = enum("dateStatus", WindowDateStatus.QUEUED),
         source = enum("source", SubscriptionWindowSource.MANUAL),
         sourceNotes = optString("sourceNotes"),
+        isVoided = optBoolean("isVoided", false),
+        voidReason = stringOrNull("voidReason"),
+        voidedAt = longOrNull("voidedAt"),
+        voidBatchId = stringOrNull("voidBatchId"),
+        operatingPeriodId = stringOrNull("operatingPeriodId"),
         remoteId = stringOrNull("remoteId"),
         ownerId = stringOrNull("ownerId"),
         syncStatus = enum("syncStatus", SyncState.PENDING_SYNC),

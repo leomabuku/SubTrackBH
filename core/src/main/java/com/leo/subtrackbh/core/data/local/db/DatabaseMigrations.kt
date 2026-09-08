@@ -200,6 +200,66 @@ object DatabaseMigrations {
         }
     }
 
+    val MIGRATION_12_13 = object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN roomId INTEGER")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN lifecycleStatus TEXT NOT NULL DEFAULT 'CURRENT'")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN accessStatus TEXT NOT NULL DEFAULT 'CONNECTED'")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN accessChangedAtMillis INTEGER")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN accessReason TEXT NOT NULL DEFAULT ''")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN accessChangedBy TEXT NOT NULL DEFAULT ''")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN accessPausesBilling INTEGER NOT NULL DEFAULT 0")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN terminatedAtMillis INTEGER")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN terminationReason TEXT NOT NULL DEFAULT ''")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN terminatedBy TEXT NOT NULL DEFAULT ''")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN terminationNote TEXT NOT NULL DEFAULT ''")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_subscribers_roomId ON subscribers (roomId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_subscribers_lifecycleStatus ON subscribers (lifecycleStatus)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_subscribers_accessStatus ON subscribers (accessStatus)")
+            db.execSQL(
+                """
+                UPDATE subscribers
+                SET roomId = (
+                    SELECT rooms.id FROM rooms
+                    WHERE lower(rooms.label) = lower(subscribers.roomLabel)
+                    ORDER BY rooms.id LIMIT 1
+                )
+                WHERE roomId IS NULL
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                UPDATE subscribers SET
+                    lifecycleStatus = CASE WHEN status = 'INACTIVE' OR inactiveAt IS NOT NULL THEN 'TERMINATED' ELSE 'CURRENT' END,
+                    accessStatus = CASE WHEN status IN ('SUSPENDED','DISCONNECTED','DISCONNECTED_MANUALLY') THEN 'BLOCKED' ELSE 'CONNECTED' END,
+                    accessChangedAtMillis = CASE WHEN status IN ('SUSPENDED','DISCONNECTED','DISCONNECTED_MANUALLY') THEN COALESCE(suspendedAtMillis, updatedAt) ELSE NULL END,
+                    accessReason = CASE WHEN status IN ('SUSPENDED','DISCONNECTED','DISCONNECTED_MANUALLY') THEN 'Migrated manual service restriction' ELSE '' END,
+                    accessChangedBy = CASE WHEN status IN ('SUSPENDED','DISCONNECTED','DISCONNECTED_MANUALLY') THEN 'Migration' ELSE '' END,
+                    accessPausesBilling = suspensionPausesCountdown,
+                    terminatedAtMillis = CASE WHEN status = 'INACTIVE' OR inactiveAt IS NOT NULL THEN COALESCE(inactiveAt, updatedAt) ELSE NULL END,
+                    terminationReason = CASE WHEN status = 'INACTIVE' OR inactiveAt IS NOT NULL THEN COALESCE(NULLIF(inactiveReason, ''), 'Migrated terminated account') ELSE '' END,
+                    terminatedBy = CASE WHEN status = 'INACTIVE' OR inactiveAt IS NOT NULL THEN COALESCE(NULLIF(archivedBy, ''), 'Migration') ELSE '' END,
+                    terminationNote = CASE WHEN status = 'INACTIVE' OR inactiveAt IS NOT NULL THEN archiveNote ELSE '' END
+                """.trimIndent()
+            )
+
+            safeExec(db, "ALTER TABLE subscription_windows ADD COLUMN isVoided INTEGER NOT NULL DEFAULT 0")
+            safeExec(db, "ALTER TABLE subscription_windows ADD COLUMN voidReason TEXT")
+            safeExec(db, "ALTER TABLE subscription_windows ADD COLUMN voidedAt INTEGER")
+            safeExec(db, "ALTER TABLE subscription_windows ADD COLUMN voidBatchId TEXT")
+
+            safeExec(db, "ALTER TABLE message_templates ADD COLUMN category TEXT NOT NULL DEFAULT 'GENERAL'")
+            safeExec(db, "ALTER TABLE message_templates ADD COLUMN audience TEXT NOT NULL DEFAULT 'SUBSCRIBER'")
+            safeExec(db, "ALTER TABLE message_templates ADD COLUMN channel TEXT NOT NULL DEFAULT 'ANY'")
+            safeExec(db, "ALTER TABLE message_templates ADD COLUMN templateVersion INTEGER NOT NULL DEFAULT 1")
+            safeExec(db, "ALTER TABLE message_templates ADD COLUMN isUserModified INTEGER NOT NULL DEFAULT 0")
+
+            db.execSQL("UPDATE subscribers SET syncStatus = 'PENDING_SYNC'")
+            db.execSQL("UPDATE subscription_windows SET syncStatus = 'PENDING_SYNC'")
+            db.execSQL("UPDATE message_templates SET syncStatus = 'PENDING_SYNC'")
+        }
+    }
+
     private fun migrateTo4(db: SupportSQLiteDatabase) {
         createRoomsTable(db)
 
@@ -920,6 +980,117 @@ object DatabaseMigrations {
         db.execSQL("CREATE INDEX IF NOT EXISTS index_settlements_provider ON settlements (provider)")
         db.execSQL("CREATE INDEX IF NOT EXISTS index_settlements_settlementDate ON settlements (settlementDate)")
         db.execSQL("CREATE INDEX IF NOT EXISTS index_settlements_status ON settlements (status)")
+    }
+
+    val MIGRATION_13_14 = object : Migration(13, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN servicePolicyState TEXT NOT NULL DEFAULT 'ACTIVE'")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN graceEndsAtMillis INTEGER")
+            safeExec(db, "ALTER TABLE subscribers ADD COLUMN operatingPeriodId TEXT")
+            safeExec(db, "ALTER TABLE subscription_windows ADD COLUMN operatingPeriodId TEXT")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS user_accounts (
+                    uid TEXT NOT NULL PRIMARY KEY, email TEXT NOT NULL, emailVerified INTEGER NOT NULL DEFAULT 0,
+                    fullName TEXT NOT NULL DEFAULT '', phoneNumber TEXT NOT NULL DEFAULT '', rolesCsv TEXT NOT NULL DEFAULT 'SUBSCRIBER',
+                    status TEXT NOT NULL DEFAULT 'UNLINKED', disabled INTEGER NOT NULL DEFAULT 0, remoteId TEXT,
+                    syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC', createdAt INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL DEFAULT 0
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_user_accounts_email ON user_accounts (email)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_user_accounts_status ON user_accounts (status)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS subscriber_account_links (
+                    userUid TEXT NOT NULL PRIMARY KEY, subscriberId INTEGER, subscriberRemoteId TEXT, status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
+                    claimedEmail TEXT NOT NULL DEFAULT '', claimedPhone TEXT NOT NULL DEFAULT '', requestedAt INTEGER NOT NULL DEFAULT 0,
+                    approvedAt INTEGER, approvedBy TEXT, remoteId TEXT, syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC', updatedAt INTEGER NOT NULL DEFAULT 0
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_subscriber_account_links_subscriberId ON subscriber_account_links (subscriberId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_subscriber_account_links_status ON subscriber_account_links (status)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS account_devices (
+                    installationId TEXT NOT NULL PRIMARY KEY, userUid TEXT NOT NULL, subscriberId INTEGER, subscriberRemoteId TEXT,
+                    manufacturer TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', platform TEXT NOT NULL DEFAULT 'ANDROID',
+                    osVersion TEXT NOT NULL DEFAULT '', sdkVersion INTEGER, appVersion TEXT NOT NULL DEFAULT '', appBuild TEXT NOT NULL DEFAULT '',
+                    locale TEXT NOT NULL DEFAULT '', timezone TEXT NOT NULL DEFAULT '', fcmToken TEXT, sessionStatus TEXT NOT NULL DEFAULT 'ACTIVE',
+                    firstSeenAt INTEGER NOT NULL DEFAULT 0, lastSeenAt INTEGER NOT NULL DEFAULT 0, lastAuthenticatedAt INTEGER NOT NULL DEFAULT 0,
+                    revokedAt INTEGER, revokedBy TEXT, remoteId TEXT, syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC', updatedAt INTEGER NOT NULL DEFAULT 0
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_account_devices_userUid ON account_devices (userUid)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_account_devices_subscriberId ON account_devices (subscriberId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_account_devices_sessionStatus ON account_devices (sessionStatus)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT NOT NULL PRIMARY KEY, subscriberId INTEGER, subscriberRemoteId TEXT, userUid TEXT NOT NULL,
+                    category TEXT NOT NULL, subject TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'WAITING_FOR_ADMIN', priority TEXT NOT NULL DEFAULT 'NORMAL',
+                    latestMessagePreview TEXT NOT NULL DEFAULT '', unreadByAdmin INTEGER NOT NULL DEFAULT 0, unreadBySubscriber INTEGER NOT NULL DEFAULT 0,
+                    resolvedAt INTEGER, remoteId TEXT, syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC', createdAt INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL DEFAULT 0
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_conversations_subscriberId ON conversations (subscriberId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_conversations_userUid ON conversations (userUid)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_conversations_status ON conversations (status)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_conversations_updatedAt ON conversations (updatedAt)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS conversation_messages (
+                    id TEXT NOT NULL PRIMARY KEY, conversationId TEXT NOT NULL, senderUid TEXT NOT NULL, senderRole TEXT NOT NULL,
+                    body TEXT NOT NULL, attachmentName TEXT, attachmentMimeType TEXT, attachmentRemotePath TEXT, editedAt INTEGER, deletedAt INTEGER,
+                    remoteId TEXT, syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC', createdAt INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL DEFAULT 0
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_conversation_messages_conversationId ON conversation_messages (conversationId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_conversation_messages_senderUid ON conversation_messages (senderUid)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_conversation_messages_createdAt ON conversation_messages (createdAt)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS message_read_states (
+                    messageId TEXT NOT NULL, userUid TEXT NOT NULL, readAt INTEGER NOT NULL,
+                    PRIMARY KEY(messageId, userUid)
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_message_read_states_userUid ON message_read_states (userUid)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS announcements (
+                    id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, audience TEXT NOT NULL, targetIdsCsv TEXT NOT NULL DEFAULT '',
+                    createdBy TEXT NOT NULL, sendPush INTEGER NOT NULL DEFAULT 1, remoteId TEXT, syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC',
+                    createdAt INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL DEFAULT 0
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_announcements_audience ON announcements (audience)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_announcements_createdAt ON announcements (createdAt)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS operating_periods (
+                    id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL, startsAt INTEGER NOT NULL, endsAt INTEGER,
+                    previousPeriodId TEXT, backupId TEXT NOT NULL, carrySubscribers INTEGER NOT NULL DEFAULT 0, carryRooms INTEGER NOT NULL DEFAULT 1,
+                    carryPlans INTEGER NOT NULL DEFAULT 1, carryTemplates INTEGER NOT NULL DEFAULT 1, carrySettings INTEGER NOT NULL DEFAULT 1,
+                    carryActiveSubscriptions INTEGER NOT NULL DEFAULT 0, createdBy TEXT NOT NULL, remoteId TEXT,
+                    syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC', createdAt INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL DEFAULT 0
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_operating_periods_status ON operating_periods (status)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_operating_periods_startsAt ON operating_periods (startsAt)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS network_devices (
+                    id TEXT NOT NULL PRIMARY KEY, subscriberId INTEGER, subscriberRemoteId TEXT, macAddress TEXT NOT NULL, ipAddress TEXT NOT NULL DEFAULT '',
+                    hostname TEXT NOT NULL DEFAULT '', connectionState TEXT NOT NULL DEFAULT 'DISCONNECTED', firstSeenAt INTEGER NOT NULL DEFAULT 0,
+                    lastSeenAt INTEGER NOT NULL DEFAULT 0, downloadBytes INTEGER NOT NULL DEFAULT 0, uploadBytes INTEGER NOT NULL DEFAULT 0,
+                    simulated INTEGER NOT NULL DEFAULT 1, remoteId TEXT, syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC', updatedAt INTEGER NOT NULL DEFAULT 0
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_network_devices_subscriberId ON network_devices (subscriberId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_network_devices_connectionState ON network_devices (connectionState)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_network_devices_simulated ON network_devices (simulated)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS router_commands (
+                    id TEXT NOT NULL PRIMARY KEY, subscriberId INTEGER, subscriberRemoteId TEXT, action TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING',
+                    routerMode TEXT NOT NULL DEFAULT 'MOCK', reason TEXT NOT NULL, failureReason TEXT, requestedBy TEXT NOT NULL,
+                    requestedAt INTEGER NOT NULL DEFAULT 0, completedAt INTEGER, remoteId TEXT, syncStatus TEXT NOT NULL DEFAULT 'PENDING_SYNC', updatedAt INTEGER NOT NULL DEFAULT 0
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_router_commands_subscriberId ON router_commands (subscriberId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_router_commands_status ON router_commands (status)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_router_commands_requestedAt ON router_commands (requestedAt)")
+        }
     }
 
     private fun addSyncColumns(db: SupportSQLiteDatabase, table: String) {

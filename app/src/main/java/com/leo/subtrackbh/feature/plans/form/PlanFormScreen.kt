@@ -150,7 +150,7 @@ fun PlanFormScreen(
                     onClick = viewModel::deletePlan,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Delete Plan", color = MaterialTheme.colorScheme.error)
+                    Text("Archive Plan", color = MaterialTheme.colorScheme.error)
                 }
             }
         }

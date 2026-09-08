@@ -22,6 +22,7 @@ import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import com.leo.subtrackbh.subscriber.feature.dashboard.SubscriberDashboardScreen
 import com.leo.subtrackbh.subscriber.feature.dashboard.SubscriberDashboardViewModel
+import com.leo.subtrackbh.subscriber.payments.PaymentApiClient
 
 @Composable
 fun SubscriberApp() {
@@ -33,6 +34,7 @@ fun SubscriberApp() {
     val settingsRepository = SettingsRepository(db.appSettingDao())
     val supportTicketRepository = com.leo.subtrackbh.core.data.repository.SupportTicketRepository(db.supportTicketDao())
     val cloudRepository = remember(context, db) { com.leo.subtrackbh.subscriber.data.cloud.SubscriberCloudRepository(context, db) }
+    val paymentApiClient = remember { PaymentApiClient() }
     
     SubTrackBHTheme {
         Scaffold { innerPadding ->
@@ -59,7 +61,7 @@ fun SubscriberApp() {
                     val subscriberId = backStackEntry.arguments?.getLong("subscriberId") ?: 0L
                     val vm: SubscriberDashboardViewModel = viewModel(
                         factory = SubscriberDashboardViewModel.Factory(
-                            subscriberId, subscriberRepository, db.paymentDao(), db.invoiceDao(), db.receiptDao(), db.subscriptionWindowDao(), supportTicketRepository, cloudRepository
+                            subscriberId, subscriberRepository, db.paymentDao(), db.invoiceDao(), db.receiptDao(), db.subscriptionWindowDao(), supportTicketRepository, cloudRepository, paymentApiClient
                         )
                     )
                     SubscriberDashboardScreen(

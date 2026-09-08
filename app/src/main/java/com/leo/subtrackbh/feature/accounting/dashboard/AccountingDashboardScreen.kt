@@ -27,7 +27,7 @@ fun AccountingDashboardScreen(
     onMonthlyClosing: () -> Unit
 ) {
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Accounting & Business") }) }
+        topBar = { TopAppBar(title = { Text("Accounting") }) }
     ) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -37,14 +37,14 @@ fun AccountingDashboardScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Text("Financial Controls", style = MaterialTheme.typography.titleLarge)
+                Text("Books and financial controls", style = MaterialTheme.typography.titleLarge)
             }
             
             item {
                 Card(modifier = Modifier.fillMaxWidth(), onClick = onViewJournal) {
                     ListItem(
                         headlineContent = { Text("General Journal") },
-                        supportingContent = { Text("View all immutable financial transactions") },
+                        supportingContent = { Text("Review debit-and-credit entries in posting-date order") },
                         leadingContent = { Icon(Icons.Default.List, null) }
                     )
                 }
@@ -54,7 +54,7 @@ fun AccountingDashboardScreen(
                 Card(modifier = Modifier.fillMaxWidth(), onClick = onViewAccounts) {
                     ListItem(
                         headlineContent = { Text("Chart of Accounts") },
-                        supportingContent = { Text("Manage system and user accounts") },
+                        supportingContent = { Text("Maintain the account codes used for assets, liabilities, equity, income and expenses") },
                         leadingContent = { Icon(Icons.Default.Add, null) }
                     )
                 }
@@ -63,43 +63,43 @@ fun AccountingDashboardScreen(
             item {
                 Card(modifier = Modifier.fillMaxWidth(), onClick = onReconciliation) {
                     ListItem(
-                        headlineContent = { Text("Record Reconciliation") },
-                        supportingContent = { Text("Review each subscriber, preview every surface, then finalize") },
+                        headlineContent = { Text("Subscriber Ledger Reconciliation") },
+                        supportingContent = { Text("Amend source documents, preview control totals and post an audited adjustment batch") },
                         leadingContent = { Icon(Icons.Default.List, null) }
                     )
                 }
             }
 
             item {
-                Text("Closings", style = MaterialTheme.typography.titleLarge)
+                Text("Period close", style = MaterialTheme.typography.titleLarge)
             }
 
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Card(modifier = Modifier.weight(1f), onClick = onDailyClosing) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Daily Closing", style = MaterialTheme.typography.titleMedium)
-                            Text("Reconcile cash/MoMo for the day")
+                            Text("Daily cash-up", style = MaterialTheme.typography.titleMedium)
+                            Text("Reconcile recorded cash, bank and mobile-money receipts to actual funds")
                         }
                     }
                     Card(modifier = Modifier.weight(1f), onClick = onMonthlyClosing) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Monthly Closing", style = MaterialTheme.typography.titleMedium)
-                            Text("Generate monthly profit/loss summary")
+                            Text("Month-end close", style = MaterialTheme.typography.titleMedium)
+                            Text("Lock the accounting period and prepare the profit and loss statement")
                         }
                     }
                 }
             }
             
             item {
-                Text("Asset Tracking", style = MaterialTheme.typography.titleLarge)
+                Text("Non-current assets", style = MaterialTheme.typography.titleLarge)
             }
             
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     ListItem(
-                        headlineContent = { Text("Equipment & Assets") },
-                        supportingContent = { Text("Track Starlink dishes, routers, and mesh") }
+                        headlineContent = { Text("Fixed Asset Register") },
+                        supportingContent = { Text("Record cost, custodian, location and status of dishes, routers and network equipment") }
                     )
                 }
             }

@@ -25,4 +25,13 @@ object GoogleCredentialClient {
         }
         return GoogleIdTokenCredential.createFrom(credential.data).idToken
     }
+
+    fun friendlyError(message: String): String {
+        val normalized = message.lowercase()
+        return if ("developer console" in normalized || "response from one tap: 10" in normalized || "[28444]" in normalized) {
+            "Google sign-in is not configured for this app build. The administrator must refresh the Firebase Android configuration. You can still use the offline PIN below."
+        } else {
+            "Google sign-in was not completed. Check your connection or use the offline PIN below."
+        }
+    }
 }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
@@ -29,6 +30,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -59,6 +61,10 @@ import com.leo.subtrackbh.core.ui.components.PersistentCollapsibleSection
 import com.leo.subtrackbh.core.data.local.entity.DeviceType
 import com.leo.subtrackbh.core.data.local.entity.ReminderChannel
 import com.leo.subtrackbh.core.data.local.entity.SubscriberStatus
+import com.leo.subtrackbh.core.data.local.entity.ServiceAccessStatus
+import com.leo.subtrackbh.core.data.local.entity.SubscriberLifecycleStatus
+import com.leo.subtrackbh.core.domain.subscriber.SubscriberAccountState
+import com.leo.subtrackbh.core.ui.components.AccountStatusBadges
 import com.leo.subtrackbh.domain.billing.BillingCalculator
 import com.leo.subtrackbh.domain.billing.PaymentState
 import com.leo.subtrackbh.domain.billing.SubscriptionLedger
@@ -101,7 +107,8 @@ fun SubscriberDetailScreen(
                 )
                 TabRow(selectedTabIndex = selectedTabIndex) {
                     Tab(selected = selectedTabIndex == 0, onClick = { selectedTabIndex = 0 }, text = { Text("Overview") })
-                    Tab(selected = selectedTabIndex == 1, onClick = { selectedTabIndex = 1 }, text = { Text("Ledger") })
+                    Tab(selected = selectedTabIndex == 1, onClick = { selectedTabIndex = 1 }, text = { Text("Billing") })
+                    Tab(selected = selectedTabIndex == 2, onClick = { selectedTabIndex = 2 }, text = { Text("Activity") })
                 }
             }
         }
@@ -128,6 +135,34 @@ fun SubscriberDetailScreen(
             ) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Text("Subscriber not found.", modifier = Modifier.padding(16.dp))
+                }
+            }
+            return@Scaffold
+        }
+
+        if (selectedTabIndex == 2) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = innerPadding.calculateTopPadding() + 12.dp,
+                    bottom = 24.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item { ContactSection(uiState.contacts, viewModel::addContact) }
+                item { DeviceInputSection(viewModel::addDevice) }
+                if (uiState.devices.isEmpty()) item { DetailCard("Devices", listOf("No device records yet")) }
+                else items(uiState.devices, key = { it.id }) { device ->
+                    DetailCard(device.deviceName, listOf(device.macAddress, "${device.deviceType.name} · ${device.status.name}", device.notes.ifBlank { "No notes" }))
+                }
+                item {
+                    DetailCard(
+                        "Reminder history",
+                        uiState.reminders.take(12).map { "${it.channel.name} · ${it.status.name} · ${DateUtils.formatDate(it.sentAt ?: it.createdAt)}" }
+                            .ifEmpty { listOf("No reminders logged yet") }
+                    )
                 }
             }
             return@Scaffold
@@ -173,9 +208,11 @@ fun SubscriberDetailScreen(
                     key = "subscriber_detail_basic_${subscriber.id}",
                     title = subscriber.fullName,
                     initiallyExpanded = true,
-                    summary = "${subscriber.roomLabel} / ${subscriber.status.name}"
+                    summary = "${subscriber.roomLabel} / ${uiState.accountState?.billingStatus?.name ?: "NO SUBSCRIPTION"}"
                 ) {
-                    StatusBadge(subscriber.status)
+                    uiState.accountState?.let { state ->
+                        AccountStatusBadges(state)
+                    }
                     listOf(
                         "Phone: ${subscriber.phoneNumber}",
                         "Room/location: ${subscriber.roomLabel}",
@@ -238,6 +275,7 @@ fun SubscriberDetailScreen(
                                     summary = summary,
                                     payments = uiState.payments,
                                     windows = uiState.subscriptionWindows,
+                                    invoice = uiState.invoices.maxByOrNull { it.issuedAt },
                                     templateBody = invoicePdfTemplate
                                 )
                                 context.startActivity(
@@ -251,6 +289,7 @@ fun SubscriberDetailScreen(
                             Text("Share Statement PDF")
                         }
                         val latestPayment = uiState.payments.firstOrNull()
+                        val latestReceipt = latestPayment?.let { payment -> uiState.receipts.firstOrNull { it.paymentId == payment.id } }
                         Button(
                             onClick = {
                                 if (latestPayment != null) {
@@ -260,6 +299,7 @@ fun SubscriberDetailScreen(
                                         planName = uiState.planName,
                                         summary = summary,
                                         payment = latestPayment,
+                                        receipt = latestReceipt,
                                         templateBody = receiptPdfTemplate
                                     )
                                     context.startActivity(
@@ -301,9 +341,12 @@ fun SubscriberDetailScreen(
             }
 
             item {
-                StatusSection(
-                    currentStatus = subscriber.status,
-                    onStatusSelected = viewModel::updateStatus
+                AccountControlSection(
+                    accountState = uiState.accountState,
+                    onBlock = viewModel::blockAccess,
+                    onUnblock = viewModel::unblockAccess,
+                    onTerminate = viewModel::terminateSubscriber,
+                    onReactivate = viewModel::reactivateSubscriber
                 )
             }
 
@@ -392,26 +435,90 @@ fun SubscriberDetailScreen(
 }
 
 @Composable
-private fun StatusSection(
-    currentStatus: SubscriberStatus,
-    onStatusSelected: (SubscriberStatus) -> Unit
+private fun AccountControlSection(
+    accountState: SubscriberAccountState?,
+    onBlock: (String, Boolean) -> Unit,
+    onUnblock: (String) -> Unit,
+    onTerminate: (String, String) -> Unit,
+    onReactivate: (String, Long) -> Unit
 ) {
+    var action by remember { mutableStateOf<String?>(null) }
+    var reason by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var pauseBilling by remember { mutableStateOf(false) }
+
+    if (action != null) {
+        val currentAction = action!!
+        AlertDialog(
+            onDismissRequest = { action = null },
+            title = { Text(currentAction) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        when (currentAction) {
+                            "Block internet" -> "This mirrors a manual network block. It does not contact the router."
+                            "Terminate subscriber" -> "The subscriber leaves active workflows; payments, receipts, and the final statement are retained."
+                            "Reactivate subscriber" -> "A new service period starts today. The terminated gap is not billed."
+                            else -> "This action is recorded in the account audit history."
+                        }
+                    )
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Reason (required)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (currentAction == "Terminate subscriber") {
+                        OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Internal note") }, modifier = Modifier.fillMaxWidth())
+                    }
+                    if (currentAction == "Block internet") {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Checkbox(checked = pauseBilling, onCheckedChange = { pauseBilling = it })
+                            Text("Pause billing while blocked")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (currentAction) {
+                            "Block internet" -> onBlock(reason, pauseBilling)
+                            "Restore internet" -> onUnblock(reason)
+                            "Terminate subscriber" -> onTerminate(reason, note)
+                            "Reactivate subscriber" -> onReactivate(reason, System.currentTimeMillis())
+                        }
+                        action = null
+                        reason = ""
+                        note = ""
+                        pauseBilling = false
+                    },
+                    enabled = reason.isNotBlank()
+                ) { Text("Confirm") }
+            },
+            dismissButton = { TextButton(onClick = { action = null }) { Text("Cancel") } }
+        )
+    }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Operational status", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SubscriberStatus.entries.forEach { status ->
-                    FilterChip(
-                        selected = currentStatus == status,
-                        onClick = { onStatusSelected(status) },
-                        label = { Text(status.name.lowercase().replaceFirstChar { it.uppercase() }) }
-                    )
+            Text("Service administration", style = MaterialTheme.typography.titleMedium)
+            Text("Billing status is calculated automatically from non-voided coverage and balances.")
+            if (accountState?.lifecycleStatus == SubscriberLifecycleStatus.TERMINATED) {
+                Button(onClick = { action = "Reactivate subscriber" }, modifier = Modifier.fillMaxWidth()) { Text("Reactivate subscriber") }
+            } else {
+                if (accountState?.accessStatus == ServiceAccessStatus.BLOCKED) {
+                    Button(onClick = { action = "Restore internet" }, modifier = Modifier.fillMaxWidth()) { Text("Restore internet") }
+                } else {
+                    OutlinedButton(onClick = { action = "Block internet" }, modifier = Modifier.fillMaxWidth()) { Text("Block internet") }
+                }
+                TextButton(onClick = { action = "Terminate subscriber" }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Terminate subscriber", color = MaterialTheme.colorScheme.error)
                 }
             }
-            Text("Use this to mirror manual access decisions made outside the app.")
         }
     }
 }

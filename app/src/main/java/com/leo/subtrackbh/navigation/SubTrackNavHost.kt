@@ -21,6 +21,9 @@ import com.leo.subtrackbh.feature.dashboard.DashboardScreen
 import com.leo.subtrackbh.feature.dashboard.DashboardViewModel
 import com.leo.subtrackbh.feature.expenses.list.ExpensesScreen
 import com.leo.subtrackbh.feature.expenses.list.ExpensesViewModel
+import com.leo.subtrackbh.feature.more.MoreScreen
+import com.leo.subtrackbh.feature.platform.PlatformOperationsScreen
+import com.leo.subtrackbh.feature.platform.PlatformOperationsViewModel
 import com.leo.subtrackbh.feature.payments.list.PaymentsScreen
 import com.leo.subtrackbh.feature.payments.list.PaymentsViewModel
 import com.leo.subtrackbh.feature.payments.record.RecordPaymentScreen
@@ -55,6 +58,8 @@ fun SubTrackNavHost(
     val context = LocalContext.current.applicationContext
     val app = context as SubTrackApplication
     val db = app.database
+    val accountPostingService = AccountPostingService(db)
+    val subscriberAdministrationService = SubscriberAdministrationService(db)
 
     val numberingRepository = DocumentNumberRepository(db.documentCounterDao())
     val accountingRepository = AccountingRepository(
@@ -141,7 +146,7 @@ fun SubTrackNavHost(
         }
 
         composable(Routes.DASHBOARD) {
-            val vm: DashboardViewModel = viewModel(factory = DashboardViewModel.Factory(dashboardRepository, syncRepository))
+            val vm: DashboardViewModel = viewModel(factory = DashboardViewModel.Factory(dashboardRepository, syncRepository, settingsRepository))
             DashboardScreen(
                 viewModel = vm,
                 onAddSubscriber = { navController.navigate(Routes.SUBSCRIBER_FORM) },
@@ -154,7 +159,7 @@ fun SubTrackNavHost(
         }
 
         composable(Routes.SUBSCRIBERS) {
-            val vm: SubscribersViewModel = viewModel(factory = SubscribersViewModel.Factory(subscriberRepository, paymentRepository, planRepository))
+            val vm: SubscribersViewModel = viewModel(factory = SubscribersViewModel.Factory(subscriberRepository, paymentRepository, planRepository, subscriptionLedgerRepository, settingsRepository))
             SubscribersScreen(
                 viewModel = vm,
                 onAddSubscriberClick = { navController.navigate(Routes.SUBSCRIBER_FORM) },
@@ -182,17 +187,17 @@ fun SubTrackNavHost(
             arguments = listOf(navArgument("subscriberId") { type = NavType.LongType })
         ) { backStackEntry ->
             val subscriberId = backStackEntry.arguments?.getLong("subscriberId") ?: 0L
-            val vm: SubscriberDetailViewModel = viewModel(factory = SubscriberDetailViewModel.Factory(subscriberId, subscriberRepository, planRepository, paymentRepository, subscriptionLedgerRepository, deviceRepository, reminderRepository, subscriberContactRepository, templateRepository))
+            val vm: SubscriberDetailViewModel = viewModel(factory = SubscriberDetailViewModel.Factory(subscriberId, subscriberRepository, planRepository, paymentRepository, invoiceRepository, receiptRepository, subscriptionLedgerRepository, deviceRepository, reminderRepository, subscriberContactRepository, templateRepository, subscriberAdministrationService, settingsRepository))
             SubscriberDetailScreen(viewModel = vm, onBack = { navController.popBackStack() }, onEdit = { id -> navController.navigate(Routes.subscriberForm(id)) }, onRecordPayment = { id -> navController.navigate(Routes.recordPayment(id)) }, onAddSubscription = { id -> navController.navigate(Routes.addSubscription(id)) })
         }
 
         composable(Routes.PAYMENTS) {
-            val vm: PaymentsViewModel = viewModel(factory = PaymentsViewModel.Factory(paymentRepository, subscriberRepository, subscriptionLedgerRepository))
+            val vm: PaymentsViewModel = viewModel(factory = PaymentsViewModel.Factory(paymentRepository, subscriberRepository, planRepository, accountPostingService))
             PaymentsScreen(viewModel = vm, onRecordPayment = { navController.navigate(Routes.RECORD_PAYMENT) }, onSubscriberClick = { id -> navController.navigate(Routes.subscriberDetail(id)) })
         }
 
         composable(Routes.EXPENSES) {
-            val vm: ExpensesViewModel = viewModel(factory = ExpensesViewModel.Factory(expenseRepository))
+            val vm: ExpensesViewModel = viewModel(factory = ExpensesViewModel.Factory(expenseRepository, accountPostingService))
             ExpensesScreen(viewModel = vm)
         }
 
@@ -236,7 +241,7 @@ fun SubTrackNavHost(
         }
 
         composable(Routes.RECORD_PAYMENT) {
-            val vm: RecordPaymentViewModel = viewModel(factory = RecordPaymentViewModel.Factory(subscriberRepository, planRepository, paymentRepository, subscriptionLedgerRepository, accountingRepository, null))
+            val vm: RecordPaymentViewModel = viewModel(factory = RecordPaymentViewModel.Factory(subscriberRepository, planRepository, paymentRepository, subscriptionLedgerRepository, accountPostingService, null))
             RecordPaymentScreen(viewModel = vm, onBack = { navController.popBackStack() }, onSaved = { navController.popBackStack() })
         }
 
@@ -245,7 +250,7 @@ fun SubTrackNavHost(
             arguments = listOf(navArgument("subscriberId") { type = NavType.LongType })
         ) { backStackEntry ->
             val subscriberId = backStackEntry.arguments?.getLong("subscriberId") ?: 0L
-            val vm: RecordPaymentViewModel = viewModel(factory = RecordPaymentViewModel.Factory(subscriberRepository, planRepository, paymentRepository, subscriptionLedgerRepository, accountingRepository, subscriberId))
+            val vm: RecordPaymentViewModel = viewModel(factory = RecordPaymentViewModel.Factory(subscriberRepository, planRepository, paymentRepository, subscriptionLedgerRepository, accountPostingService, subscriberId))
             RecordPaymentScreen(viewModel = vm, onBack = { navController.popBackStack() }, onSaved = { navController.popBackStack() })
         }
 
@@ -254,12 +259,12 @@ fun SubTrackNavHost(
             arguments = listOf(navArgument("subscriberId") { type = NavType.LongType })
         ) { backStackEntry ->
             val subscriberId = backStackEntry.arguments?.getLong("subscriberId") ?: 0L
-            val vm: AddSubscriptionViewModel = viewModel(factory = AddSubscriptionViewModel.Factory(subscriberId, subscriberRepository, planRepository, paymentRepository, subscriptionLedgerRepository))
+            val vm: AddSubscriptionViewModel = viewModel(factory = AddSubscriptionViewModel.Factory(subscriberId, subscriberRepository, planRepository, subscriptionLedgerRepository, accountPostingService))
             AddSubscriptionScreen(viewModel = vm, onBack = { navController.popBackStack() }, onSaved = { navController.popBackStack() })
         }
 
         composable(Routes.PLANS) {
-            val vm: PlansViewModel = viewModel(factory = PlansViewModel.Factory(planRepository))
+            val vm: PlansViewModel = viewModel(factory = PlansViewModel.Factory(planRepository, subscriberRepository))
             PlansScreen(
                 viewModel = vm,
                 onAddPlanClick = { navController.navigate(Routes.PLAN_FORM) },
@@ -282,7 +287,7 @@ fun SubTrackNavHost(
         }
 
         composable(Routes.REMINDERS) {
-            val vm: RemindersViewModel = viewModel(factory = RemindersViewModel.Factory(subscriberRepository, paymentRepository, planRepository, reminderRepository, templateRepository, settingsRepository, appNotificationRepository))
+            val vm: RemindersViewModel = viewModel(factory = RemindersViewModel.Factory(subscriberRepository, paymentRepository, planRepository, reminderRepository, templateRepository, subscriptionLedgerRepository, settingsRepository, appNotificationRepository))
             RemindersScreen(viewModel = vm)
         }
 
@@ -291,8 +296,23 @@ fun SubTrackNavHost(
             ReportsScreen(viewModel = vm)
         }
 
+        composable(Routes.MORE) {
+            MoreScreen(
+                onPlans = { navController.navigate(Routes.PLANS) },
+                onExpenses = { navController.navigate(Routes.EXPENSES) },
+                onBusiness = { navController.navigate(Routes.ACCOUNTING) },
+                onCloudOperations = { navController.navigate(Routes.CLOUD_OPERATIONS) },
+                onSettings = { navController.navigate(Routes.SETTINGS) }
+            )
+        }
+
+        composable(Routes.CLOUD_OPERATIONS) {
+            val vm: PlatformOperationsViewModel = viewModel(factory = PlatformOperationsViewModel.Factory())
+            PlatformOperationsScreen(vm)
+        }
+
         composable(Routes.SETTINGS) {
-            val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory(settingsRepository, templateRepository, subscriberRepository, planRepository, paymentRepository, expenseRepository, deviceRepository, reminderRepository, roomRepository, subscriberContactRepository, appNotificationRepository, subscriptionLedgerRepository, downtimeRepository, syncRepository, auditLogRepository))
+            val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory(settingsRepository, templateRepository, subscriberRepository, planRepository, paymentRepository, expenseRepository, deviceRepository, reminderRepository, roomRepository, subscriberContactRepository, appNotificationRepository, subscriptionLedgerRepository, downtimeRepository, syncRepository, auditLogRepository, subscriberAdministrationService, db))
             SettingsScreen(viewModel = vm)
         }
     }

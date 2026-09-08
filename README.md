@@ -5,10 +5,12 @@ SubTrack BH is a Kotlin/Jetpack Compose Android workspace for managing boarding-
 - `app/`: Admin app, displayed as **SubTrack BH Admin**.
 - `subscriber-app/`: Separate subscriber APK, displayed as **SubTrack BH**.
 - `core/`: Shared Android library for common models/utilities already used by the workspace.
-- `backend/`: Ktor backend preparation module for future payment-provider/webhook work.
+- `cloudflare-worker/`: deployed Cloudflare payment backend for MTN MoMo and Airtel Money.
+- `web-app/`: responsive React portal for administrators and subscribers.
+- `backend/`: legacy Ktor payment backend retained temporarily as a rollback option.
 - `firebase/`: Firestore collection and security-rule guidance.
 
-> **Project status:** Active development. Payment-provider integrations are placeholders and must not be used to confirm real payments.
+> **Project status:** SubTrack 2.0 is implemented with production-shaped mock payment/router adapters. Diagnostics remain fail-closed until approved real credentials are configured.
 
 ## Technology
 
@@ -16,7 +18,7 @@ SubTrack BH is a Kotlin/Jetpack Compose Android workspace for managing boarding-
 - Room for local persistence
 - Firebase Authentication, Firestore, Storage, Analytics, and Cloud Messaging
 - WorkManager for background sync and reminders
-- Ktor backend preparation module
+- Cloudflare Workers payment backend
 - Gradle 8.x with Java 17
 
 ## Getting Started
@@ -59,7 +61,8 @@ SubTrackBH/
 |-- app/             Admin Android application
 |-- subscriber-app/  Subscriber Android application
 |-- core/            Shared Android library and domain rules
-|-- backend/         Ktor backend preparation module
+|-- cloudflare-worker/ Cloudflare payment backend (active)
+|-- backend/         Legacy Ktor rollback backend
 |-- firebase/        Firebase model and integration guidance
 |-- tools/           Local audit and validation utilities
 `-- docs/            Extended project documentation
@@ -67,7 +70,7 @@ SubTrackBH/
 
 ## Admin App
 
-The admin app remains the local source-of-truth business app. It keeps subscriber, room, plan, payment, expense, subscription-window, allocation, reminder, report, backup, PDF, Firebase sync, and WorkManager behavior, and adds a professional accounting layer.
+The admin app is an offline-capable operational client. Room is its local cache and transaction store; the Cloudflare Worker is authoritative for privileged cloud commands, account links, provider settlement, router actions, messaging and operating-period rollover.
 
 Admin responsibilities:
 
@@ -92,11 +95,11 @@ The subscriber app is a separate APK under `subscriber-app/` with application id
 
 Subscriber responsibilities:
 
-- Login by phone and PIN.
+- Sign in with verified email/password, Google, Apple (when configured), or an administrator-issued offline PIN.
 - Force PIN change when required.
 - View account status, plan, balance, invoices, receipts, payments, notifications, downtime credits, and support history.
-- Submit support tickets, payment-proof placeholders, reconnection requests, and device-change requests.
-- Show payment instructions and a Pay Now placeholder for future backend-backed payments.
+- Submit support conversations and retain historical service/account access when blocked or terminated.
+- Start sandbox/real-capability-gated payment intents for MTN MoMo, Airtel Money, Zamtel Money, or bank card.
 
 Build the subscriber app:
 
@@ -104,19 +107,23 @@ Build the subscriber app:
 .\gradlew.bat :subscriber-app:assembleDebug
 ```
 
+## Web portal
+
+Configure public Firebase values and the Worker URL from `web-app/.env.example`, then run `npm install`, `npm test`, and `npm run build` in `web-app/`. Never place secrets in `VITE_` variables.
+
 ## Database
 
-Room remains the local source of truth. Firebase is the remote service layer for auth, Firestore sync, files, notifications, and future backend integration. The admin database was expanded with accounting, closing, reconciliation, support-ticket, asset, and payment-integration preparation tables. Migrations use guarded SQL additions so existing installations can move forward without data loss.
+Room schema 14 is the offline cache and atomic local accounting store. Firebase/Worker records are the shared cloud authority. Additive migrations preserve existing history; complete backups include every application table and a checksum.
 
 ## Security
 
-PIN hashing now uses salted hashes for new values while preserving legacy verification where needed. Production subscriber login no longer uses the old fallback PIN; fallback behavior is limited to debug/dev builds. Admin and subscriber login flows include failed-attempt lockout state.
+PIN hashing uses salted hashes for new values while preserving legacy hash verification where needed. The hard-coded subscriber fallback PIN has been removed from every build.
 
 ## Payments
 
-Real provider payments are intentionally not implemented in the Android apps. The Android apps may create draft/mock payment intents, but provider secrets, webhook verification, transaction confirmation, and receipt finalization after provider confirmation must happen in the backend.
+The subscriber app is connected to the Cloudflare Worker payment backend for MTN MADAPI Payments V1 and Airtel Money Collection. Provider credentials, callback processing, independent status verification, and Firestore settlement remain server-side. The legacy MTN MoMo Open API adapter remains available only as a fallback.
 
-Mock backend payment routes are disabled unless the development-only `SUBTRACK_PAYMENT_SANDBOX_ENABLED=true` flag is set. The production app continues to use manual admin-confirmed payments.
+Live collection remains disabled until provider approval, server secrets, low-value UAT verification, and `SUBTRACK_PAYMENT_PRODUCTION_ENABLED=true` are all configured. See `docs/CLOUDFLARE_PAYMENT_BACKEND.md` and `docs/MOBILE_MONEY_ONBOARDING.md`.
 
 Useful docs:
 
@@ -124,6 +131,11 @@ Useful docs:
 - `ACCOUNTING_MODEL.md`
 - `SUBSCRIBER_APP_SPLIT.md`
 - `PAYMENT_INTEGRATION_READINESS.md`
+- `docs/MOBILE_MONEY_ONBOARDING.md`
+- `docs/ARCHITECTURE_V2.md`
+- `docs/AUTHENTICATION.md`
+- `docs/WEB_APP.md`
+- `docs/PRODUCTION_CHECKLIST.md`
 - `MIGRATION_NOTES.md`
 - `FIREBASE_INTEGRATION_GUIDE.md`
 - `MANUAL_ISP_IMPLEMENTATION_NOTE.md`

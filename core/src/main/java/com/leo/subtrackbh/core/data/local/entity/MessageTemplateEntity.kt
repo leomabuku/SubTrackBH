@@ -20,6 +20,11 @@ data class MessageTemplateEntity(
     val title: String,
     val body: String,
     val isDefault: Boolean = false,
+    val category: TemplateCategory = TemplateCategory.GENERAL,
+    val audience: TemplateAudience = TemplateAudience.SUBSCRIBER,
+    val channel: TemplateChannel = TemplateChannel.ANY,
+    val templateVersion: Int = 1,
+    val isUserModified: Boolean = false,
     val remoteId: String? = null,
     val ownerId: String? = null,
     val syncStatus: SyncState = SyncState.PENDING_SYNC,
@@ -27,3 +32,16 @@ data class MessageTemplateEntity(
     val deletedAt: Long? = null,
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+enum class TemplateCategory {
+    BILLING,
+    PAYMENT,
+    SERVICE,
+    ACCOUNT,
+    SUPPORT,
+    GENERAL
+}
+
+enum class TemplateAudience { SUBSCRIBER, ADMIN }
+
+enum class TemplateChannel { ANY, WHATSAPP, SMS, DOCUMENT }

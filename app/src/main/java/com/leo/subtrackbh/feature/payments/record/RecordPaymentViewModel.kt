@@ -3,25 +3,20 @@ package com.leo.subtrackbh.feature.payments.record
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.leo.subtrackbh.core.data.local.entity.PaymentAllocationType
 import com.leo.subtrackbh.core.data.local.entity.PaymentEntity
 import com.leo.subtrackbh.core.data.local.entity.PaymentMethod
 import com.leo.subtrackbh.core.data.local.entity.PlanEntity
 import com.leo.subtrackbh.core.data.local.entity.SubscriberEntity
-import com.leo.subtrackbh.core.data.local.entity.SubscriberStatus
-import com.leo.subtrackbh.core.data.local.entity.WindowDateStatus
-import com.leo.subtrackbh.core.data.repository.AccountingRepository
+import com.leo.subtrackbh.core.data.repository.AccountPostingService
 import com.leo.subtrackbh.core.data.repository.PaymentRepository
 import com.leo.subtrackbh.core.data.repository.PlanRepository
 import com.leo.subtrackbh.core.data.repository.SubscriberRepository
 import com.leo.subtrackbh.core.data.repository.SubscriptionLedgerRepository
-import com.leo.subtrackbh.core.util.Constants
 import com.leo.subtrackbh.core.util.DateUtils
 import com.leo.subtrackbh.core.util.ValidationUtils
 import com.leo.subtrackbh.domain.billing.BillingCalculator
 import com.leo.subtrackbh.domain.billing.SubscriptionLedger
 import com.leo.subtrackbh.core.domain.billing.ManualPaymentPolicy
-import com.leo.subtrackbh.core.domain.subscriber.SubscriberStatusPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -53,7 +48,7 @@ class RecordPaymentViewModel(
     private val planRepository: PlanRepository,
     private val paymentRepository: PaymentRepository,
     private val ledgerRepository: SubscriptionLedgerRepository,
-    private val accountingRepository: AccountingRepository?,
+    private val postingService: AccountPostingService,
     preselectedSubscriberId: Long? = null
 ) : ViewModel() {
 
@@ -156,11 +151,6 @@ class RecordPaymentViewModel(
                         throw IllegalArgumentException("Discount cannot exceed expected amount")
                     }
                     val requestedWindowStart = SubscriptionLedger.nextWindowStart(existingWindows, paidAt)
-                    val wasDisconnected = subscriber.status in setOf(
-                        SubscriberStatus.DISCONNECTED,
-                        SubscriberStatus.DISCONNECTED_MANUALLY,
-                        SubscriberStatus.SUSPENDED
-                    )
                     val durationDays = (plan?.billingDurationDays ?: subscriber.billingDurationDays).coerceAtLeast(1)
                     val expiryWindow = ManualPaymentPolicy.calculateExpiry(
                         currentExpiryDateMillis = subscriber.nextDueDateMillis ?: subscriber.originalExpiryDateMillis,
@@ -175,20 +165,9 @@ class RecordPaymentViewModel(
                     val netExpected = (expectedAmount - discountAmount).coerceAtLeast(0.0)
                     val balanceAfter = (netExpected - amount).coerceAtLeast(0.0)
                     val periodEnd = SubscriptionLedger.inclusiveEndDate(requestedWindowStart, durationDays, isMonthly)
-                    val invoice = accountingRepository?.createInvoice(
-                        subscriberId = subscriberId,
-                        subscriptionWindowId = existingWindows.firstOrNull { it.startDateMillis == requestedWindowStart }?.id,
-                        billingPeriodStart = requestedWindowStart,
-                        billingPeriodEnd = periodEnd,
-                        grossAmount = baseAmount,
-                        discountAmount = discountAmount,
-                        dueAt = periodEnd,
-                        notes = current.notes.trim()
-                    )
                     val payment = PaymentEntity(
                         subscriberId = subscriberId,
                         packageId = plan?.id,
-                        invoiceId = invoice?.id,
                         amount = amount,
                         expectedAmount = expectedAmount,
                         grossExpectedAmount = baseAmount,
@@ -210,42 +189,7 @@ class RecordPaymentViewModel(
                         paymentDateSpecified = current.paymentDateSpecified,
                         notes = current.notes.trim()
                     )
-                    val paymentId = paymentRepository.insert(payment)
-                    val savedPayment = payment.copy(id = paymentId)
-                    accountingRepository?.createReceiptForPayment(savedPayment, invoiceId = invoice?.id)
-                    val ledgerResult = ledgerRepository.recordPaymentAllocation(
-                        subscriber = subscriber,
-                        plan = plan,
-                        payment = savedPayment,
-                        paymentId = paymentId,
-                        requestedStartMillis = if (wasDisconnected) paidAt else requestedWindowStart,
-                        resumeFromPaymentDate = wasDisconnected
-                    )
-                    val currentSummaryAfterPayment = BillingCalculator.calculateSubscriberAccount(
-                        subscriber = subscriber,
-                        plan = plan,
-                        payments = previousPayments + savedPayment,
-                        windows = ledgerResult.windows
-                    )
-                    val purchasedWindow = ledgerResult.windows
-                        .filter { it.source == com.leo.subtrackbh.core.data.local.entity.SubscriptionWindowSource.PAYMENT }
-                        .maxByOrNull { it.createdAt }
-                    val nextExpiry = purchasedWindow?.endDateMillis
-                        ?: subscriber.nextDueDateMillis
-                        ?: subscriber.originalExpiryDateMillis
-                    val nextStatus = if (wasDisconnected && purchasedWindow != null) {
-                        SubscriberStatusPolicy.resolve(SubscriberStatus.ACTIVE, nextExpiry, paidAt)
-                    } else {
-                        SubscriberStatusPolicy.resolve(subscriber.status, nextExpiry, paidAt)
-                    }
-                    subscriberRepository.updateSubscriber(
-                        subscriber.copy(
-                            lastPaymentDateMillis = paidAt,
-                            nextDueDateMillis = nextExpiry,
-                            status = nextStatus,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                    )
+                    postingService.postPayment(payment, plan)
                 }
                 form.value = form.value.copy(saveSuccess = true, isSaving = false)
             } catch (e: Exception) {
@@ -263,11 +207,11 @@ class RecordPaymentViewModel(
         private val planRepository: PlanRepository,
         private val paymentRepository: PaymentRepository,
         private val ledgerRepository: SubscriptionLedgerRepository,
-        private val accountingRepository: AccountingRepository?,
+        private val postingService: AccountPostingService,
         private val preselectedSubscriberId: Long? = null
     ) : ViewModelProvider.Factory {
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return RecordPaymentViewModel(subscriberRepository, planRepository, paymentRepository, ledgerRepository, accountingRepository, preselectedSubscriberId) as T
+            return RecordPaymentViewModel(subscriberRepository, planRepository, paymentRepository, ledgerRepository, postingService, preselectedSubscriberId) as T
         }
     }
 }

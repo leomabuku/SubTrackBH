@@ -27,4 +27,18 @@ object GoogleCredentialClient {
         }
         return GoogleIdTokenCredential.createFrom(credential.data).idToken
     }
+
+    fun configurationMessage(rawMessage: String): String {
+        val normalized = rawMessage.lowercase()
+        return if (
+            "developer console" in normalized ||
+            "error 10" in normalized ||
+            "response from one tap: 10" in normalized ||
+            "[28444]" in normalized
+        ) {
+            "Google sign-in is not configured for this app build. Add the admin app SHA fingerprints in Firebase, refresh google-services.json, then follow docs/GOOGLE_SIGN_IN_SETUP.md."
+        } else {
+            "Google sign-in was not completed: $rawMessage"
+        }
+    }
 }

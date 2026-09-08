@@ -9,9 +9,17 @@ import com.leo.subtrackbh.core.util.DateUtils
 import com.leo.subtrackbh.core.data.repository.PaymentRepository
 import com.leo.subtrackbh.core.data.repository.PlanRepository
 import com.leo.subtrackbh.core.data.repository.SubscriberRepository
+import com.leo.subtrackbh.core.data.repository.SubscriptionLedgerRepository
 import com.leo.subtrackbh.domain.billing.BillingCalculator
 import com.leo.subtrackbh.domain.billing.BillingSummary
-import com.leo.subtrackbh.core.domain.subscriber.SubscriberStatusPolicy
+import com.leo.subtrackbh.core.domain.subscriber.BillingStatus
+import com.leo.subtrackbh.core.domain.subscriber.SubscriberAccountState
+import com.leo.subtrackbh.core.domain.subscriber.SubscriberAccountStatePolicy
+import com.leo.subtrackbh.core.data.local.entity.ServiceAccessStatus
+import com.leo.subtrackbh.core.data.local.entity.SubscriberLifecycleStatus
+import com.leo.subtrackbh.core.util.DayBoundaryTicker
+import com.leo.subtrackbh.core.data.repository.SettingsRepository
+import com.leo.subtrackbh.core.util.Constants
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,21 +28,25 @@ import kotlinx.coroutines.flow.stateIn
 
 data class SubscriberListRow(
     val subscriber: SubscriberEntity,
-    val billingSummary: BillingSummary?
+    val billingSummary: BillingSummary?,
+    val accountState: SubscriberAccountState
 )
 
 enum class SubscriberListFilter {
     ALL,
-    ACTIVE,
-    EXPIRING_SOON,
-    EXPIRED,
-    SUSPENDED_DISCONNECTED
+    CURRENT,
+    EXPIRING,
+    OVERDUE,
+    BLOCKED,
+    TERMINATED
 }
 
 class SubscribersViewModel(
     private val subscriberRepository: SubscriberRepository,
     paymentRepository: PaymentRepository,
-    planRepository: PlanRepository
+    planRepository: PlanRepository,
+    ledgerRepository: SubscriptionLedgerRepository,
+    settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -47,10 +59,14 @@ class SubscribersViewModel(
         combine(
             subscriberRepository.observeAllSubscribers(),
             paymentRepository.observeAllPayments(),
-            planRepository.observeAllPlans(),
+            combine(planRepository.observeAllPlans(), ledgerRepository.observeAllWindows(), DayBoundaryTicker.flow(), settingsRepository.observeValue(Constants.EXPIRING_SOON_DAYS_KEY)) { plans, windows, now, warning -> listOf(plans, windows, now, warning) },
             searchQuery,
             selectedFilter
-        ) { subscribers, payments, plans, query, filter ->
+        ) { subscribers, payments, planWindowsNow, query, filter ->
+            @Suppress("UNCHECKED_CAST") val plans = planWindowsNow[0] as List<com.leo.subtrackbh.core.data.local.entity.PlanEntity>
+            @Suppress("UNCHECKED_CAST") val windows = planWindowsNow[1] as List<com.leo.subtrackbh.core.data.local.entity.SubscriptionWindowEntity>
+            val now = planWindowsNow[2] as Long
+            val warningDays = (planWindowsNow[3] as String?)?.toIntOrNull()?.coerceIn(0, 30) ?: 3
             val planById = plans.associateBy { it.id }
             subscribers
                 .filter {
@@ -59,31 +75,28 @@ class SubscribersViewModel(
                         it.phoneNumber.contains(query, ignoreCase = true) ||
                         it.roomLabel.contains(query, ignoreCase = true)
                 }
-                .map { rawSubscriber ->
-                    val subscriber = rawSubscriber.copy(
-                        status = SubscriberStatusPolicy.resolve(rawSubscriber.status, rawSubscriber.nextDueDateMillis ?: rawSubscriber.originalExpiryDateMillis)
-                    )
+                .map { subscriber ->
+                    val subscriberWindows = windows.filter { it.subscriberId == subscriber.id }
                     SubscriberListRow(
                         subscriber = subscriber,
                         billingSummary = BillingCalculator.calculateSubscriberAccount(
                             subscriber = subscriber,
                             plan = planById[subscriber.planId],
-                            payments = payments.filter { it.subscriberId == subscriber.id }
-                        )
+                            payments = payments.filter { it.subscriberId == subscriber.id && !it.isVoided },
+                            windows = subscriberWindows,
+                            nowMillis = now
+                        ),
+                        accountState = SubscriberAccountStatePolicy.resolve(subscriber, subscriberWindows, now, warningDays)
                     )
                 }
                 .filter { row ->
-                    val summary = row.billingSummary
                     when (filter) {
                         SubscriberListFilter.ALL -> true
-                        SubscriberListFilter.ACTIVE -> row.subscriber.status == SubscriberStatus.ACTIVE
-                        SubscriberListFilter.EXPIRING_SOON -> row.subscriber.status == SubscriberStatus.EXPIRING_SOON
-                        SubscriberListFilter.EXPIRED -> row.subscriber.status == SubscriberStatus.EXPIRED
-                        SubscriberListFilter.SUSPENDED_DISCONNECTED -> row.subscriber.status in setOf(
-                            SubscriberStatus.SUSPENDED,
-                            SubscriberStatus.DISCONNECTED,
-                            SubscriberStatus.DISCONNECTED_MANUALLY
-                        )
+                        SubscriberListFilter.CURRENT -> row.accountState.lifecycleStatus == SubscriberLifecycleStatus.CURRENT
+                        SubscriberListFilter.EXPIRING -> row.accountState.billingStatus == BillingStatus.EXPIRING_SOON
+                        SubscriberListFilter.OVERDUE -> row.accountState.billingStatus == BillingStatus.OVERDUE || row.accountState.hasOverdueBalanceDuringCoverage
+                        SubscriberListFilter.BLOCKED -> row.accountState.accessStatus in setOf(ServiceAccessStatus.BLOCKED, ServiceAccessStatus.BLOCK_PENDING, ServiceAccessStatus.RESTORE_PENDING)
+                        SubscriberListFilter.TERMINATED -> row.accountState.lifecycleStatus == SubscriberLifecycleStatus.TERMINATED
                     }
                 }
         }.stateIn(
@@ -103,11 +116,13 @@ class SubscribersViewModel(
     class Factory(
         private val subscriberRepository: SubscriberRepository,
         private val paymentRepository: PaymentRepository,
-        private val planRepository: PlanRepository
+        private val planRepository: PlanRepository,
+        private val ledgerRepository: SubscriptionLedgerRepository,
+        private val settingsRepository: SettingsRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SubscribersViewModel(subscriberRepository, paymentRepository, planRepository) as T
+            return SubscribersViewModel(subscriberRepository, paymentRepository, planRepository, ledgerRepository, settingsRepository) as T
         }
     }
 }

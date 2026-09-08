@@ -57,20 +57,20 @@ fun AccountingScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Accounting", style = MaterialTheme.typography.headlineMedium)
-                    Text("Chart, journal, invoices, receipts, closings, reconciliation, assets, and tickets.")
+                    Text("General ledger, source documents, receivables, period close, reconciliations and the fixed asset register.")
                 }
             }
 
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(onClick = viewModel::closeToday) {
-                        Text("Close Today")
+                        Text("Post daily cash-up")
                     }
                     OutlinedButton(onClick = viewModel::closeCurrentMonth) {
-                        Text("Close Month")
+                        Text("Post month-end close")
                     }
                     OutlinedButton(onClick = viewModel::reconcileToday) {
-                        Text("Reconcile")
+                        Text("Reconcile cash")
                     }
                 }
             }
@@ -87,7 +87,7 @@ fun AccountingScreen(
                 )
             }
 
-            item { SectionTitle("Journal") }
+            item { SectionTitle("General Journal") }
             items(state.transactions.take(12), key = { it.id }) { transaction ->
                 CompactCard(
                     title = "${transaction.transactionNumber} / ${transaction.transactionType.name}",
@@ -95,19 +95,19 @@ fun AccountingScreen(
                 )
             }
 
-            item { SectionTitle("Invoices") }
+            item { SectionTitle("Sales Invoices and Accounts Receivable") }
             items(state.invoices.take(8), key = { it.id }) { invoice ->
                 CompactCard(
                     title = "${invoice.invoiceNumber} / ${invoice.status.name}",
-                    body = "Balance ${CurrencyUtils.format(invoice.balance)} due ${DateUtils.formatReadableDateWithYear(invoice.dueAt)}"
+                    body = "Amount due ${CurrencyUtils.format(invoice.balance)} / payment due ${DateUtils.formatReadableDateWithYear(invoice.dueAt)}"
                 )
             }
 
-            item { SectionTitle("Receipts") }
+            item { SectionTitle("Official Receipts") }
             items(state.receipts.take(8), key = { it.id }) { receipt ->
                 CompactCard(
                     title = "${receipt.receiptNumber} / ${receipt.method.name}",
-                    body = "${CurrencyUtils.format(receipt.amount)} received ${DateUtils.formatReadableDateWithYear(receipt.receivedAt)}"
+                    body = "Cash received ${CurrencyUtils.format(receipt.amount)} / receipt date ${DateUtils.formatReadableDateWithYear(receipt.receivedAt)}"
                 )
             }
 
@@ -119,15 +119,15 @@ fun AccountingScreen(
                 )
             }
 
-            item { SectionTitle("Closings And Reconciliation") }
+            item { SectionTitle("Period Close and Reconciliation") }
             item {
                 CompactCard(
-                    title = "Daily closings: ${state.dailyClosings.size}",
-                    body = "Monthly closings: ${state.monthlyClosings.size} / Reconciliations: ${state.reconciliations.size}"
+                    title = "Daily cash-ups posted: ${state.dailyClosings.size}",
+                    body = "Month-end closes: ${state.monthlyClosings.size} / reconciliation sessions: ${state.reconciliations.size}"
                 )
             }
 
-            item { SectionTitle("Assets") }
+            item { SectionTitle("Fixed Asset Register") }
             items(state.assets.take(8), key = { it.id }) { asset ->
                 CompactCard(
                     title = asset.assetName,
@@ -143,11 +143,11 @@ fun AccountingScreen(
                 )
             }
 
-            item { SectionTitle("Payment Integration Readiness") }
+            item { SectionTitle("Payment Gateway Control") }
             item {
                 CompactCard(
-                    title = "Payment intents: ${state.paymentIntents.size}",
-                    body = "Provider calls are intentionally disabled until backend secret-key handling is implemented."
+                    title = "Collection instructions: ${state.paymentIntents.size}",
+                    body = "External collection processing remains disabled until server-held credentials and webhook verification are configured."
                 )
             }
         }
@@ -158,11 +158,11 @@ fun AccountingScreen(
 private fun SummaryGrid(state: AccountingUiState) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            SummaryCard("Invoices", state.invoices.size.toString(), Modifier.weight(1f))
-            SummaryCard("Receipts", state.receipts.size.toString(), Modifier.weight(1f))
+            SummaryCard("Sales invoices", state.invoices.size.toString(), Modifier.weight(1f))
+            SummaryCard("Official receipts", state.receipts.size.toString(), Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            SummaryCard("Journal", state.transactions.size.toString(), Modifier.weight(1f))
+            SummaryCard("Journal entries", state.transactions.size.toString(), Modifier.weight(1f))
             SummaryCard("Open Tickets", state.tickets.count { it.status.name == "OPEN" }.toString(), Modifier.weight(1f))
         }
     }

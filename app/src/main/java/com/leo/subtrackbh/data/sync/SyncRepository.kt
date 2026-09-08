@@ -10,6 +10,12 @@ import com.leo.subtrackbh.core.data.local.db.AppDatabase
 import com.leo.subtrackbh.core.data.local.entity.SyncState
 import com.leo.subtrackbh.core.data.local.entity.ServiceEventEntity
 import com.leo.subtrackbh.core.data.local.entity.ServiceEventType
+import com.leo.subtrackbh.core.data.local.entity.ServiceAccessStatus
+import com.leo.subtrackbh.core.data.local.entity.ServicePolicyState
+import com.leo.subtrackbh.core.data.local.entity.SubscriberLifecycleStatus
+import com.leo.subtrackbh.core.data.local.entity.TemplateAudience
+import com.leo.subtrackbh.core.data.local.entity.TemplateCategory
+import com.leo.subtrackbh.core.data.local.entity.TemplateChannel
 import com.leo.subtrackbh.core.util.RecordIds
 import com.leo.subtrackbh.core.util.Constants
 import com.leo.subtrackbh.core.data.local.entity.AppSettingEntity
@@ -37,10 +43,21 @@ class SyncRepository(
 ) {
     suspend fun syncNow(): SyncResult = withContext(Dispatchers.IO) {
         val user = auth.currentUser ?: return@withContext SyncResult(errorMessage = "Not signed in")
-        if (user.isAnonymous || !user.email.equals(GoogleCredentialClient.ADMIN_EMAIL, ignoreCase = true)) {
-            return@withContext SyncResult(errorMessage = "Sign in with ${GoogleCredentialClient.ADMIN_EMAIL} before syncing")
+        if (user.isAnonymous || !user.isEmailVerified) return@withContext SyncResult(errorMessage = "A verified administrator account is required")
+        val token = user.getIdToken(false).await()
+        val userId = (token.claims["businessId"] as? String)?.takeIf { it.isNotBlank() } ?: user.uid
+        val claimedRoles = when (val value = token.claims["roles"]) {
+            is List<*> -> value.filterIsInstance<String>()
+            is String -> listOf(value)
+            else -> emptyList()
         }
-        val userId = user.uid
+        val accountRoles = firestore.collection("businesses").document(userId).collection("userAccounts")
+            .document(user.uid).get().await().get("roles") as? List<*> ?: emptyList<Any>()
+        val roles = (claimedRoles + accountRoles.filterIsInstance<String>()).toSet()
+        val legacyOwner = roles.isEmpty() && user.email.equals(GoogleCredentialClient.ADMIN_EMAIL, ignoreCase = true)
+        if (!legacyOwner && roles.none { it in setOf("OWNER", "ADMIN", "ACCOUNTANT") }) {
+            return@withContext SyncResult(errorMessage = "This account does not have an administrator or accountant role")
+        }
         
         try {
             writeSyncHeartbeat("manual", userId)
@@ -77,6 +94,9 @@ class SyncRepository(
             database.receiptDao().getPendingSync().size +
             database.accountingTransactionDao().getPendingSync().size +
             database.serviceEventDao().getPendingSync().size +
+            database.expenseDao().getPendingSync().size +
+            database.roomDao().getPendingSync().size +
+            database.messageTemplateDao().getPendingSync().size +
             database.downtimeRecordDao().getPendingSync().size +
             database.auditLogDao().getPendingSync().size +
             database.supportTicketDao().getPendingSync().size
@@ -92,7 +112,21 @@ class SyncRepository(
                 "phoneNumber" to entity.phoneNumber,
                 "subscriberEmail" to entity.subscriberEmail.lowercase(),
                 "roomLabel" to entity.roomLabel,
+                "roomId" to entity.roomId,
                 "status" to entity.status.name,
+                "lifecycleStatus" to entity.lifecycleStatus.name,
+                "accessStatus" to entity.accessStatus.name,
+                "servicePolicyState" to entity.servicePolicyState.name,
+                "graceEndsAtMillis" to entity.graceEndsAtMillis,
+                "operatingPeriodId" to entity.operatingPeriodId,
+                "accessChangedAtMillis" to entity.accessChangedAtMillis,
+                "accessReason" to entity.accessReason,
+                "accessChangedBy" to entity.accessChangedBy,
+                "accessPausesBilling" to entity.accessPausesBilling,
+                "terminatedAtMillis" to entity.terminatedAtMillis,
+                "terminationReason" to entity.terminationReason,
+                "terminatedBy" to entity.terminatedBy,
+                "terminationNote" to entity.terminationNote,
                 "planId" to entity.planId,
                 "joinDateMillis" to entity.joinDateMillis,
                 "subscriptionStartDateMillis" to entity.subscriptionStartDateMillis,
@@ -241,6 +275,11 @@ class SyncRepository(
                     "dateStatus" to entity.dateStatus.name,
                     "source" to entity.source.name,
                     "sourceNotes" to entity.sourceNotes,
+                    "isVoided" to entity.isVoided,
+                    "voidReason" to entity.voidReason,
+                    "voidedAt" to entity.voidedAt,
+                    "voidBatchId" to entity.voidBatchId,
+                    "operatingPeriodId" to entity.operatingPeriodId,
                     "ownerId" to userId,
                     "deletedAt" to entity.deletedAt,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -285,9 +324,24 @@ class SyncRepository(
             val remoteId = entity.remoteId ?: "EXP_${entity.id}"
             val data = mapOf(
                 "title" to entity.title,
+                "expenseNumber" to entity.expenseNumber,
                 "amount" to entity.amount,
                 "category" to entity.category.name,
+                "customCategory" to entity.customCategory,
+                "accountId" to entity.accountId,
+                "paymentMethod" to entity.paymentMethod.name,
+                "supplier" to entity.supplier,
+                "receiptPhotoUri" to entity.receiptPhotoUri,
+                "recurringExpense" to entity.recurringExpense,
+                "recurrenceType" to entity.recurrenceType.name,
+                "approvedBy" to entity.approvedBy,
+                "paidBy" to entity.paidBy,
                 "spentAt" to entity.spentAt,
+                "status" to entity.status.name,
+                "isVoided" to entity.isVoided,
+                "voidReason" to entity.voidReason,
+                "reversedAt" to entity.reversedAt,
+                "reversalTransactionId" to entity.reversalTransactionId,
                 "notes" to entity.notes,
                 "ownerId" to userId,
                 "deletedAt" to entity.deletedAt,
@@ -323,6 +377,37 @@ class SyncRepository(
                 .await()
             
             database.roomDao().update(entity.copy(
+                remoteId = remoteId,
+                ownerId = userId,
+                syncStatus = SyncState.SYNCED,
+                lastSyncedAt = System.currentTimeMillis()
+            ))
+            totalPushed++
+        }
+
+        // Message templates are versioned and user edits always win over seeded defaults.
+        database.messageTemplateDao().getPendingSync().forEach { entity ->
+            val remoteId = entity.remoteId ?: RecordIds.new("TPL")
+            val data = mapOf(
+                "key" to entity.key,
+                "title" to entity.title,
+                "body" to entity.body,
+                "isDefault" to entity.isDefault,
+                "category" to entity.category.name,
+                "audience" to entity.audience.name,
+                "channel" to entity.channel.name,
+                "templateVersion" to entity.templateVersion,
+                "isUserModified" to entity.isUserModified,
+                "ownerId" to userId,
+                "deletedAt" to entity.deletedAt,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            businessDocument(userId)
+                .collection("messageTemplates").document(remoteId)
+                .set(data, SetOptions.merge())
+                .await()
+
+            database.messageTemplateDao().update(entity.copy(
                 remoteId = remoteId,
                 ownerId = userId,
                 syncStatus = SyncState.SYNCED,
@@ -591,6 +676,7 @@ class SyncRepository(
         totalPulled += pullPaymentAllocations(userId)
         totalPulled += pullExpenses(userId)
         totalPulled += pullRooms(userId)
+        totalPulled += pullMessageTemplates(userId)
         totalPulled += pullDevices(userId)
         totalPulled += pullInvoices(userId)
         totalPulled += pullReceipts(userId)
@@ -687,8 +773,26 @@ class SyncRepository(
                 )).copy(
                     fullName = doc.getString("fullName") ?: "",
                     phoneNumber = doc.getString("phoneNumber") ?: "",
+                    subscriberEmail = doc.getString("subscriberEmail") ?: "",
                     roomLabel = doc.getString("roomLabel") ?: "",
+                    roomId = doc.getLong("roomId"),
                     status = com.leo.subtrackbh.core.data.local.entity.SubscriberStatus.valueOf(doc.getString("status") ?: "PENDING"),
+                    lifecycleStatus = runCatching { SubscriberLifecycleStatus.valueOf(doc.getString("lifecycleStatus") ?: "CURRENT") }
+                        .getOrDefault(if (doc.getString("status") == "INACTIVE") SubscriberLifecycleStatus.TERMINATED else SubscriberLifecycleStatus.CURRENT),
+                    accessStatus = runCatching { ServiceAccessStatus.valueOf(doc.getString("accessStatus") ?: "CONNECTED") }
+                        .getOrDefault(if (doc.getString("status") in setOf("SUSPENDED", "DISCONNECTED", "DISCONNECTED_MANUALLY")) ServiceAccessStatus.BLOCKED else ServiceAccessStatus.CONNECTED),
+                    servicePolicyState = runCatching { ServicePolicyState.valueOf(doc.getString("servicePolicyState") ?: "ACTIVE") }
+                        .getOrDefault(ServicePolicyState.ACTIVE),
+                    graceEndsAtMillis = doc.getLong("graceEndsAtMillis"),
+                    operatingPeriodId = doc.getString("operatingPeriodId"),
+                    accessChangedAtMillis = doc.getLong("accessChangedAtMillis"),
+                    accessReason = doc.getString("accessReason") ?: "",
+                    accessChangedBy = doc.getString("accessChangedBy") ?: "",
+                    accessPausesBilling = doc.getBoolean("accessPausesBilling") ?: false,
+                    terminatedAtMillis = doc.getLong("terminatedAtMillis") ?: doc.getLong("inactiveAt"),
+                    terminationReason = doc.getString("terminationReason") ?: doc.getString("inactiveReason") ?: "",
+                    terminatedBy = doc.getString("terminatedBy") ?: doc.getString("archivedBy") ?: "",
+                    terminationNote = doc.getString("terminationNote") ?: doc.getString("archiveNote") ?: "",
                     planId = doc.getLong("planId"),
                     joinDateMillis = doc.getLong("joinDateMillis") ?: local?.joinDateMillis ?: System.currentTimeMillis(),
                     subscriptionStartDateMillis = doc.getLong("subscriptionStartDateMillis") ?: System.currentTimeMillis(),
@@ -883,6 +987,11 @@ class SyncRepository(
                     com.leo.subtrackbh.core.data.local.entity.SubscriptionWindowSource.valueOf(doc.getString("source") ?: "REPAIR")
                 }.getOrDefault(com.leo.subtrackbh.core.data.local.entity.SubscriptionWindowSource.REPAIR),
                 sourceNotes = doc.getString("sourceNotes") ?: "",
+                isVoided = doc.getBoolean("isVoided") ?: false,
+                voidReason = doc.getString("voidReason"),
+                voidedAt = doc.getLong("voidedAt"),
+                voidBatchId = doc.getString("voidBatchId"),
+                operatingPeriodId = doc.getString("operatingPeriodId"),
                 remoteId = doc.id,
                 ownerId = userId,
                 syncStatus = SyncState.SYNCED,
@@ -960,10 +1069,25 @@ class SyncRepository(
                     title = doc.getString("title") ?: "",
                     amount = doc.getDouble("amount") ?: 0.0
                 )).copy(
+                    expenseNumber = doc.getString("expenseNumber") ?: local?.expenseNumber.orEmpty(),
                     title = doc.getString("title") ?: "",
                     amount = doc.getDouble("amount") ?: 0.0,
-                    category = com.leo.subtrackbh.core.data.local.entity.ExpenseCategory.valueOf(doc.getString("category") ?: "OTHER"),
+                    category = runCatching { com.leo.subtrackbh.core.data.local.entity.ExpenseCategory.valueOf(doc.getString("category") ?: "OTHER") }.getOrDefault(com.leo.subtrackbh.core.data.local.entity.ExpenseCategory.OTHER),
+                    customCategory = doc.getString("customCategory") ?: "",
+                    accountId = doc.getLong("accountId"),
+                    paymentMethod = runCatching { com.leo.subtrackbh.core.data.local.entity.PaymentMethod.valueOf(doc.getString("paymentMethod") ?: "CASH") }.getOrDefault(com.leo.subtrackbh.core.data.local.entity.PaymentMethod.CASH),
+                    supplier = doc.getString("supplier") ?: "",
+                    receiptPhotoUri = doc.getString("receiptPhotoUri"),
+                    recurringExpense = doc.getBoolean("recurringExpense") ?: false,
+                    recurrenceType = runCatching { com.leo.subtrackbh.core.data.local.entity.RecurrenceType.valueOf(doc.getString("recurrenceType") ?: "NONE") }.getOrDefault(com.leo.subtrackbh.core.data.local.entity.RecurrenceType.NONE),
+                    approvedBy = doc.getString("approvedBy") ?: "",
+                    paidBy = doc.getString("paidBy") ?: "",
+                    status = runCatching { com.leo.subtrackbh.core.data.local.entity.ExpenseStatus.valueOf(doc.getString("status") ?: "PAID") }.getOrDefault(com.leo.subtrackbh.core.data.local.entity.ExpenseStatus.PAID),
                     spentAt = doc.getLong("spentAt") ?: System.currentTimeMillis(),
+                    isVoided = doc.getBoolean("isVoided") ?: false,
+                    voidReason = doc.getString("voidReason"),
+                    reversedAt = doc.getLong("reversedAt"),
+                    reversalTransactionId = doc.getLong("reversalTransactionId"),
                     notes = doc.getString("notes") ?: "",
                     remoteId = remoteId,
                     ownerId = userId,
@@ -976,6 +1100,42 @@ class SyncRepository(
                 if (local == null) database.expenseDao().insert(entity) else database.expenseDao().update(entity)
                 pulledCount++
             }
+        }
+        return pulledCount
+    }
+
+    private suspend fun pullMessageTemplates(userId: String): Int {
+        var pulledCount = 0
+        businessDocument(userId).collection("messageTemplates").get().await().documents.forEach { doc ->
+            val remoteUpdatedAt = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+            val local = database.messageTemplateDao().getByRemoteId(doc.id)
+                ?: doc.getString("key")?.let { database.messageTemplateDao().getByKey(it) }
+            if (local?.syncStatus == SyncState.PENDING_SYNC && local.updatedAt > remoteUpdatedAt) return@forEach
+            if (local != null && (local.lastSyncedAt ?: 0L) >= remoteUpdatedAt) return@forEach
+
+            val entity = (local ?: com.leo.subtrackbh.core.data.local.entity.MessageTemplateEntity(
+                key = doc.getString("key") ?: doc.id,
+                title = doc.getString("title") ?: "Message template",
+                body = doc.getString("body") ?: ""
+            )).copy(
+                key = doc.getString("key") ?: local?.key ?: doc.id,
+                title = doc.getString("title") ?: local?.title ?: "Message template",
+                body = doc.getString("body") ?: local?.body.orEmpty(),
+                isDefault = doc.getBoolean("isDefault") ?: false,
+                category = runCatching { TemplateCategory.valueOf(doc.getString("category") ?: "GENERAL") }.getOrDefault(TemplateCategory.GENERAL),
+                audience = runCatching { TemplateAudience.valueOf(doc.getString("audience") ?: "SUBSCRIBER") }.getOrDefault(TemplateAudience.SUBSCRIBER),
+                channel = runCatching { TemplateChannel.valueOf(doc.getString("channel") ?: "ANY") }.getOrDefault(TemplateChannel.ANY),
+                templateVersion = doc.getLong("templateVersion")?.toInt() ?: 1,
+                isUserModified = doc.getBoolean("isUserModified") ?: false,
+                remoteId = doc.id,
+                ownerId = userId,
+                syncStatus = SyncState.SYNCED,
+                lastSyncedAt = System.currentTimeMillis(),
+                updatedAt = remoteUpdatedAt,
+                deletedAt = doc.getLong("deletedAt")
+            )
+            if (local == null) database.messageTemplateDao().insert(entity) else database.messageTemplateDao().update(entity)
+            pulledCount++
         }
         return pulledCount
     }

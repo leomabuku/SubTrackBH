@@ -16,6 +16,8 @@ import com.leo.subtrackbh.core.util.DateUtils
 import com.leo.subtrackbh.core.data.local.entity.PaymentEntity
 import com.leo.subtrackbh.core.data.local.entity.SubscriberEntity
 import com.leo.subtrackbh.core.data.local.entity.SubscriptionWindowEntity
+import com.leo.subtrackbh.core.data.local.entity.InvoiceEntity
+import com.leo.subtrackbh.core.data.local.entity.ReceiptEntity
 import com.leo.subtrackbh.domain.billing.BillingSummary
 import com.leo.subtrackbh.domain.billing.SubscriptionLedger
 import java.io.File
@@ -27,6 +29,7 @@ object AccountDocumentGenerator {
         planName: String,
         summary: BillingSummary,
         payment: PaymentEntity,
+        receipt: ReceiptEntity? = null,
         templateBody: String? = null
     ): Uri {
         val templateLines = templateBody
@@ -35,11 +38,12 @@ object AccountDocumentGenerator {
             .orEmpty()
         return createReceiptPdf(
             context = context,
-            filename = "receipt-${payment.id}-${System.currentTimeMillis()}.pdf",
+            filename = "receipt-${receipt?.receiptNumber ?: payment.id}.pdf",
             subscriber = subscriber,
             planName = planName,
             summary = summary,
             payment = payment,
+            receipt = receipt,
             noteLines = templateLines
         )
     }
@@ -51,24 +55,25 @@ object AccountDocumentGenerator {
         summary: BillingSummary,
         payments: List<PaymentEntity> = emptyList(),
         windows: List<SubscriptionWindowEntity> = emptyList(),
+        invoice: InvoiceEntity? = null,
         templateBody: String? = null
     ): Uri {
         val defaultHeader = listOf(
-            "Statement number: S-${subscriber.id}-${System.currentTimeMillis()}",
+            "Document number: ${invoice?.invoiceNumber ?: "STATEMENT-${subscriber.id}"}",
             "Subscriber: ${subscriber.fullName}",
             "Room: ${subscriber.roomLabel}",
             "Contact: ${subscriber.phoneNumber.ifBlank { "Not set" }}",
             "Plan: $planName",
             "Date generated: ${DateUtils.formatReadableDateWithYear(System.currentTimeMillis())}",
-            "Period: ${DateUtils.billingPeriodLabel(summary.cycleStartMillis, summary.cycleEndMillis)}",
-            "Due date: ${DateUtils.formatDate(summary.nextDueDateMillis)}",
+            "Period: ${DateUtils.billingPeriodLabel(invoice?.billingPeriodStart ?: summary.cycleStartMillis, invoice?.billingPeriodEnd ?: summary.cycleEndMillis)}",
+            "Due date: ${DateUtils.formatDate(invoice?.dueAt ?: summary.nextDueDateMillis)}",
             "Current status: ${subscriber.status.name} / ${summary.paymentState.name}",
-            "Amount expected: ${CurrencyUtils.format(summary.amountExpected)}",
-            "Amount paid: ${CurrencyUtils.format(summary.amountPaid)}",
-            "Discount: ${CurrencyUtils.format(summary.amountDiscounted)}",
+            "Amount billed: ${CurrencyUtils.format(invoice?.netAmount ?: summary.amountExpected)}",
+            "Payment received: ${CurrencyUtils.format(invoice?.amountPaid ?: summary.amountPaid)}",
+            "Credit / discount: ${CurrencyUtils.format((invoice?.creditAmount ?: 0.0) + (invoice?.discountAmount ?: summary.amountDiscounted))}",
             "Carried balance: ${CurrencyUtils.format(summary.carriedBalance)}",
-            "Amount owed: ${CurrencyUtils.format(summary.amountOwed)}",
-            "Payment status: ${summary.paymentState.name}"
+            "Balance outstanding: ${CurrencyUtils.format(invoice?.balance ?: summary.amountOwed)}",
+            "Document status: ${invoice?.status?.name ?: summary.paymentState.name}"
         )
         val headerLines = templateBody
             ?.takeIf { it.isNotBlank() }
@@ -76,7 +81,7 @@ object AccountDocumentGenerator {
             ?: defaultHeader
         return createStatementPdf(
             context = context,
-            filename = "invoice-${subscriber.id}-${System.currentTimeMillis()}.pdf",
+            filename = "${invoice?.invoiceNumber ?: "statement-${subscriber.id}"}.pdf",
             subscriber = subscriber,
             headerLines = headerLines,
             items = statementItems(windows, payments)
@@ -129,6 +134,7 @@ object AccountDocumentGenerator {
         planName: String,
         summary: BillingSummary,
         payment: PaymentEntity,
+        receipt: ReceiptEntity?,
         noteLines: List<String>
     ): Uri {
         val dir = File(context.cacheDir, "subtrack_documents").apply { mkdirs() }
@@ -170,8 +176,8 @@ object AccountDocumentGenerator {
         canvas.drawText(Constants.BUSINESS_NAME, 96f, 56f, titlePaint)
         canvas.drawText("Payment receipt", 98f, 76f, bodyPaint)
 
-        canvas.drawText("Receipt No: R-${payment.id}-${payment.paidAt}", 28f, 126f, labelPaint)
-        canvas.drawText("Date: ${DateUtils.formatReadableDateWithYear(payment.paidAt)}", 260f, 126f, bodyPaint)
+        canvas.drawText("Receipt No: ${receipt?.receiptNumber ?: "R-${payment.id}-${payment.paidAt}"}", 28f, 126f, labelPaint)
+        canvas.drawText("Date: ${DateUtils.formatReadableDateWithYear(receipt?.receivedAt ?: payment.paidAt)}", 260f, 126f, bodyPaint)
 
         val rows = listOf(
             "Subscriber" to subscriber.fullName,
@@ -179,15 +185,15 @@ object AccountDocumentGenerator {
             "Contact" to subscriber.phoneNumber.ifBlank { "Not set" },
             "Plan" to planName,
             "Subscription window" to payment.periodLabel,
-            "Payment method" to payment.method.name.replace('_', ' '),
-            "Amount received" to CurrencyUtils.format(payment.amount),
+            "Payment method" to (receipt?.method ?: payment.method).name.replace('_', ' '),
+            "Payment received" to CurrencyUtils.format(receipt?.amount ?: payment.amount),
             "Discount recorded" to CurrencyUtils.format(payment.discountAmount),
             "Expected for window" to CurrencyUtils.format(payment.expectedAmount),
-            "Balance after transaction" to CurrencyUtils.format(payment.balanceAfter),
+            "Balance outstanding" to CurrencyUtils.format(receipt?.balanceAfterPayment ?: payment.balanceAfter),
             "Current account balance" to CurrencyUtils.format(summary.amountOwed)
         ) + listOfNotNull(
-            payment.reference.takeIf { it.isNotBlank() }?.let { "Reference" to it },
-            payment.notes.takeIf { it.isNotBlank() }?.let { "Notes" to it }
+            (receipt?.reference ?: payment.reference).takeIf { it.isNotBlank() }?.let { "Reference" to it },
+            (receipt?.notes ?: payment.notes).takeIf { it.isNotBlank() }?.let { "Notes" to it }
         )
 
         var y = 150f

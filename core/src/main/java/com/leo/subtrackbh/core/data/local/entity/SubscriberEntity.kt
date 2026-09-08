@@ -23,6 +23,9 @@ import kotlinx.serialization.Serializable
         Index(value = ["phoneNumber"]),
         Index(value = ["subscriberEmail"]),
         Index(value = ["roomLabel"]),
+        Index(value = ["roomId"]),
+        Index(value = ["lifecycleStatus"]),
+        Index(value = ["accessStatus"]),
         Index(value = ["planId"])
     ]
 )
@@ -34,10 +37,28 @@ data class SubscriberEntity(
     val phoneNumber: String,
     val subscriberEmail: String = "",
     val roomLabel: String,
+    val roomId: Long? = null,
 
     val planId: Long? = null,
 
+    /**
+     * Legacy compatibility status. New UI and business rules must use
+     * [lifecycleStatus], [accessStatus], and the derived SubscriberAccountState.
+     */
     val status: SubscriberStatus = SubscriberStatus.PENDING,
+    val lifecycleStatus: SubscriberLifecycleStatus = SubscriberLifecycleStatus.CURRENT,
+    val accessStatus: ServiceAccessStatus = ServiceAccessStatus.CONNECTED,
+    val servicePolicyState: ServicePolicyState = ServicePolicyState.ACTIVE,
+    val graceEndsAtMillis: Long? = null,
+    val operatingPeriodId: String? = null,
+    val accessChangedAtMillis: Long? = null,
+    val accessReason: String = "",
+    val accessChangedBy: String = "",
+    val accessPausesBilling: Boolean = false,
+    val terminatedAtMillis: Long? = null,
+    val terminationReason: String = "",
+    val terminatedBy: String = "",
+    val terminationNote: String = "",
     val joinDateMillis: Long = System.currentTimeMillis(),
 
     val subscriptionStartDateMillis: Long = joinDateMillis,
@@ -73,7 +94,24 @@ data class SubscriberEntity(
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     val isBillingLocked: Boolean
-        get() = status == SubscriberStatus.INACTIVE || inactiveAt != null
+        get() = lifecycleStatus == SubscriberLifecycleStatus.TERMINATED ||
+            status == SubscriberStatus.INACTIVE || inactiveAt != null
+
+    val isAccessBlocked: Boolean
+        get() = accessStatus in setOf(ServiceAccessStatus.BLOCKED, ServiceAccessStatus.BLOCK_PENDING)
+}
+
+enum class SubscriberLifecycleStatus {
+    CURRENT,
+    TERMINATED
+}
+
+enum class ServiceAccessStatus {
+    CONNECTED,
+    GRACE_PERIOD,
+    BLOCK_PENDING,
+    BLOCKED,
+    RESTORE_PENDING
 }
 
 enum class SubscriberStatus {

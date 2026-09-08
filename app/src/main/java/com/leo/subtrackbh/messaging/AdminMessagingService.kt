@@ -32,8 +32,22 @@ object AdminDeviceRegistrar {
 
     suspend fun register(token: String) {
         val user = FirebaseAuth.getInstance().currentUser ?: return
-        if (user.isAnonymous || !user.email.equals(GoogleCredentialClient.ADMIN_EMAIL, ignoreCase = true)) return
-        FirebaseFirestore.getInstance().collection("businesses").document(user.uid)
+        if (user.isAnonymous || !user.isEmailVerified) return
+        val firestore = FirebaseFirestore.getInstance()
+        val tokenResult = user.getIdToken(false).await()
+        val businessId = (tokenResult.claims["businessId"] as? String)?.takeIf(String::isNotBlank) ?: user.uid
+        val claimedRoles = when (val roles = tokenResult.claims["roles"]) {
+            is List<*> -> roles.filterIsInstance<String>()
+            is String -> listOf(roles)
+            else -> emptyList()
+        }
+        val storedRoles = firestore.collection("businesses").document(businessId)
+            .collection("userAccounts").document(user.uid).get().await()
+            .get("roles") as? List<*> ?: emptyList<Any>()
+        val roles = (claimedRoles + storedRoles.filterIsInstance<String>()).toSet()
+        val legacyOwner = roles.isEmpty() && user.email.equals(GoogleCredentialClient.ADMIN_EMAIL, ignoreCase = true)
+        if (!legacyOwner && roles.none { it in setOf("OWNER", "ADMIN", "ACCOUNTANT", "SUPPORT_AGENT") }) return
+        firestore.collection("businesses").document(businessId)
             .collection("adminDevices").document(user.uid)
             .set(mapOf(
                 "adminUid" to user.uid,

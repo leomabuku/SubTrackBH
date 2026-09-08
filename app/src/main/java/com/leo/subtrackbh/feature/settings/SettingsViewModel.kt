@@ -21,7 +21,9 @@ import com.leo.subtrackbh.core.data.repository.SubscriberRepository
 import com.leo.subtrackbh.core.data.repository.SubscriptionLedgerRepository
 import com.leo.subtrackbh.core.data.repository.TemplateRepository
 import com.leo.subtrackbh.core.data.repository.AuditLogRepository
+import com.leo.subtrackbh.core.data.repository.SubscriberAdministrationService
 import com.leo.subtrackbh.core.data.local.entity.AuditActorType
+import com.leo.subtrackbh.core.data.local.db.AppDatabase
 import com.leo.subtrackbh.core.domain.operations.AppMode
 import com.leo.subtrackbh.core.domain.operations.AppModePolicy
 import com.leo.subtrackbh.core.domain.operations.SensitiveAction
@@ -30,10 +32,12 @@ import com.leo.subtrackbh.data.sync.SyncRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.firestore.FirebaseFirestore
 import com.leo.subtrackbh.auth.GoogleCredentialClient
 import com.leo.subtrackbh.messaging.AdminDeviceRegistrar
 import com.leo.subtrackbh.security.pin.PinManager
 import com.leo.subtrackbh.util.BackupManager
+import com.leo.subtrackbh.util.DatabaseSnapshotManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -61,6 +65,7 @@ data class SettingsUiState(
     val whatsappGroupLinkEdited: Boolean = false,
     val newRoomLabel: String = "",
     val globalCreditDays: String = "",
+    val expiringSoonDays: String = "3",
     val importCsvData: String = "",
     val downtimeStartMillis: Long = DateUtils.todayStartMillis(),
     val downtimeEndMillis: Long = DateUtils.todayStartMillis(),
@@ -92,7 +97,10 @@ class SettingsViewModel(
     private val downtimeRepository: DowntimeRepository,
     private val syncRepository: SyncRepository,
     private val auditLogRepository: AuditLogRepository,
+    private val administrationService: SubscriberAdministrationService,
+    private val database: AppDatabase,
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
     private val firestoreBackupRepository: FirestoreBackupRepository = FirestoreBackupRepository()
 ) : ViewModel() {
     private val form = MutableStateFlow(SettingsUiState())
@@ -100,7 +108,11 @@ class SettingsViewModel(
     init {
         viewModelScope.launch {
             val savedMode = settingsRepository.getSetting(Constants.APP_MODE_KEY)
-            form.value = form.value.copy(appMode = runCatching { AppMode.valueOf(savedMode ?: "SETUP_MODE") }.getOrDefault(AppMode.SETUP_MODE))
+            val warningDays = settingsRepository.getSetting(Constants.EXPIRING_SOON_DAYS_KEY)?.toIntOrNull()?.coerceIn(0, 30) ?: 3
+            form.value = form.value.copy(
+                appMode = runCatching { AppMode.valueOf(savedMode ?: "SETUP_MODE") }.getOrDefault(AppMode.SETUP_MODE),
+                expiringSoonDays = warningDays.toString()
+            )
         }
     }
 
@@ -118,7 +130,7 @@ class SettingsViewModel(
                 themeMode = themeMode ?: "light",
                 whatsappGroupLink = if (state.whatsappGroupLinkEdited) state.whatsappGroupLink else whatsappGroupLink.orEmpty(),
                 cloudSignedIn = auth.currentUser?.isAnonymous == false,
-                cloudOwnerId = auth.currentUser?.uid,
+                cloudOwnerId = if (auth.currentUser?.isAnonymous == false) state.cloudOwnerId ?: auth.currentUser?.uid else null,
                 cloudEmail = auth.currentUser?.email
             )
         }.stateIn(
@@ -145,15 +157,33 @@ class SettingsViewModel(
                     auth.signInWithCredential(credential).await()
                 }
                 val user = result.user ?: error("Google sign-in returned no Firebase user")
-                require(user.email.equals(GoogleCredentialClient.ADMIN_EMAIL, ignoreCase = true)) {
-                    "Only ${GoogleCredentialClient.ADMIN_EMAIL} may administer SubTrack BH"
+                require(user.isEmailVerified) { "Verify this Google account before enabling administration" }
+                val token = user.getIdToken(false).await()
+                val businessId = (token.claims["businessId"] as? String)?.takeIf(String::isNotBlank) ?: user.uid
+                val claimedRoles = when (val roles = token.claims["roles"]) {
+                    is List<*> -> roles.filterIsInstance<String>()
+                    is String -> listOf(roles)
+                    else -> emptyList()
+                }
+                val storedRoles = firestore.collection("businesses").document(businessId)
+                    .collection("userAccounts").document(user.uid).get().await()
+                    .get("roles") as? List<*> ?: emptyList<Any>()
+                val roles = (claimedRoles + storedRoles.filterIsInstance<String>()).toSet()
+                val legacyOwner = roles.isEmpty() && user.email.equals(GoogleCredentialClient.ADMIN_EMAIL, ignoreCase = true)
+                require(legacyOwner || roles.any { it in setOf("OWNER", "ADMIN", "ACCOUNTANT") }) {
+                    "This account does not have an administrator or accountant role"
                 }
                 runCatching { AdminDeviceRegistrar.registerCurrentToken() }
-                form.value = form.value.copy(firestoreBusy = false, message = "Cloud sync connected as ${user.email}")
-            } catch (error: Exception) {
-                if (!auth.currentUser?.email.equals(GoogleCredentialClient.ADMIN_EMAIL, ignoreCase = true)) auth.signOut()
                 form.value = form.value.copy(
                     firestoreBusy = false,
+                    cloudOwnerId = businessId,
+                    message = "Cloud sync connected as ${user.email}"
+                )
+            } catch (error: Exception) {
+                auth.signOut()
+                form.value = form.value.copy(
+                    firestoreBusy = false,
+                    cloudOwnerId = null,
                     message = "Google sign-in failed: ${error.message ?: "check Firebase Authentication"}"
                 )
             }
@@ -162,11 +192,11 @@ class SettingsViewModel(
 
     fun signOutCloud() {
         auth.signOut()
-        form.value = form.value.copy(message = "Firebase sync signed out", cloudEmail = null)
+        form.value = form.value.copy(message = "Firebase sync signed out", cloudEmail = null, cloudOwnerId = null)
     }
 
     fun onCloudAuthError(message: String) {
-        form.value = form.value.copy(firestoreBusy = false, message = "Google sign-in cancelled: $message")
+        form.value = form.value.copy(firestoreBusy = false, message = GoogleCredentialClient.configurationMessage(message))
     }
 
     fun syncNow() {
@@ -224,8 +254,30 @@ class SettingsViewModel(
         }
     }
 
+    fun renameRoom(roomId: Long, newLabel: String) {
+        viewModelScope.launch {
+            runCatching { administrationService.renameRoom(roomId, newLabel, form.value.signedInDisplayName) }
+                .onSuccess { form.value = form.value.copy(message = "Room renamed across current subscriber and asset records") }
+                .onFailure { form.value = form.value.copy(message = it.message ?: "Unable to rename room") }
+        }
+    }
+
     fun onGlobalCreditDaysChange(value: String) {
         form.value = form.value.copy(globalCreditDays = value.filter { it.isDigit() }.take(3), message = null)
+    }
+
+    fun onExpiringSoonDaysChange(value: String) { form.value = form.value.copy(expiringSoonDays = value.filter { it.isDigit() }.take(2), message = null) }
+
+    fun saveExpiringSoonDays() {
+        val days = form.value.expiringSoonDays.toIntOrNull()
+        if (days == null || days !in 0..30) {
+            form.value = form.value.copy(message = "Expiring warning must be between 0 and 30 days")
+            return
+        }
+        viewModelScope.launch {
+            settingsRepository.putValue(Constants.EXPIRING_SOON_DAYS_KEY, days.toString())
+            form.value = form.value.copy(message = "Expiring-soon threshold saved")
+        }
     }
 
     fun onImportCsvDataChange(value: String) {
@@ -382,13 +434,21 @@ class SettingsViewModel(
             return
         }
         viewModelScope.launch {
+            val existing = state.templateId?.let { id -> state.templates.firstOrNull { it.id == id } }
             templateRepository.save(
                 MessageTemplateEntity(
                     id = state.templateId ?: 0L,
                     key = state.templateKey.trim(),
                     title = state.templateTitle.trim(),
                     body = state.templateBody.trim(),
-                    isDefault = state.templateId == null
+                    isDefault = existing?.isDefault ?: false,
+                    category = existing?.category ?: com.leo.subtrackbh.core.data.local.entity.TemplateCategory.GENERAL,
+                    audience = existing?.audience ?: com.leo.subtrackbh.core.data.local.entity.TemplateAudience.SUBSCRIBER,
+                    channel = existing?.channel ?: com.leo.subtrackbh.core.data.local.entity.TemplateChannel.ANY,
+                    templateVersion = existing?.templateVersion ?: 1,
+                    isUserModified = true,
+                    remoteId = existing?.remoteId,
+                    ownerId = existing?.ownerId
                 )
             )
             form.value = state.copy(
@@ -481,6 +541,11 @@ class SettingsViewModel(
     fun importJsonBackup(json: String) {
         viewModelScope.launch {
             try {
+                if (org.json.JSONObject(json).optString("format") == DatabaseSnapshotManager.FORMAT) {
+                    DatabaseSnapshotManager(database).restore(json)
+                    form.value = form.value.copy(message = "Full database restored and verified. Restart the app to refresh all screens.")
+                    return@launch
+                }
                 val payload = BackupManager().parseJsonBackup(json)
                 payload.plans.forEach { planRepository.insert(it) }
                 payload.rooms.forEach { roomRepository.saveRoom(it) }
@@ -524,21 +589,7 @@ class SettingsViewModel(
         }
     }
 
-    private suspend fun buildFullJsonBackup(): String = BackupManager().buildJsonBackup(
-        subscribers = subscriberRepository.getAllSubscribers(),
-        plans = planRepository.getAllPlans(),
-        payments = paymentRepository.getAllPayments(),
-        expenses = expenseRepository.getAllExpenses(),
-        rooms = roomRepository.getAllRooms(),
-        devices = deviceRepository.getAllDevices(),
-        templates = templateRepository.getAllTemplates(),
-        reminders = reminderRepository.getAllReminderLogs(),
-                contacts = contactRepository.getAllContacts(),
-                notifications = notificationRepository.getAllNotifications(),
-                subscriptionWindows = ledgerRepository.getAllWindows(),
-                paymentAllocations = ledgerRepository.getAllAllocations(),
-                downtimeRecords = downtimeRepository.getDowntimeRecords()
-            )
+    private suspend fun buildFullJsonBackup(): String = DatabaseSnapshotManager(database).export()
 
     class Factory(
         private val settingsRepository: SettingsRepository,
@@ -555,7 +606,9 @@ class SettingsViewModel(
         private val ledgerRepository: SubscriptionLedgerRepository,
         private val downtimeRepository: DowntimeRepository,
         private val syncRepository: SyncRepository,
-        private val auditLogRepository: AuditLogRepository
+        private val auditLogRepository: AuditLogRepository,
+        private val administrationService: SubscriberAdministrationService,
+        private val database: AppDatabase
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -574,7 +627,9 @@ class SettingsViewModel(
                 ledgerRepository = ledgerRepository,
                 downtimeRepository = downtimeRepository,
                 syncRepository = syncRepository,
-                auditLogRepository = auditLogRepository
+                auditLogRepository = auditLogRepository,
+                administrationService = administrationService,
+                database = database
             ) as T
     }
 }

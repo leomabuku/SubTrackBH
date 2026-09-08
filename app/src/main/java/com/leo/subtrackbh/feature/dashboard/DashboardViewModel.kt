@@ -17,6 +17,14 @@ import com.leo.subtrackbh.core.data.repository.DashboardRepository
 import com.leo.subtrackbh.data.sync.SyncRepository
 import com.leo.subtrackbh.data.sync.SyncResult
 import com.leo.subtrackbh.core.domain.subscriber.SubscriberStatusPolicy
+import com.leo.subtrackbh.core.domain.subscriber.BillingStatus
+import com.leo.subtrackbh.core.domain.subscriber.SubscriberAccountState
+import com.leo.subtrackbh.core.domain.subscriber.SubscriberAccountStatePolicy
+import com.leo.subtrackbh.core.data.local.entity.ServiceAccessStatus
+import com.leo.subtrackbh.core.data.local.entity.SubscriberLifecycleStatus
+import com.leo.subtrackbh.core.util.DayBoundaryTicker
+import com.leo.subtrackbh.core.data.repository.SettingsRepository
+import com.leo.subtrackbh.core.util.Constants
 import com.leo.subtrackbh.domain.billing.BillingCalculator
 import com.leo.subtrackbh.domain.billing.BillingSummary
 import com.leo.subtrackbh.domain.billing.PaymentState
@@ -78,7 +86,8 @@ data class SubscriberBillingRow(
     val amountOwed: Double,
     val paymentState: PaymentState,
     val nextDueDateMillis: Long,
-    val summary: BillingSummary
+    val summary: BillingSummary,
+    val accountState: SubscriberAccountState
 )
 
 data class DashboardWindowRow(
@@ -92,12 +101,15 @@ private data class DashboardDataSnapshot(
     val plans: List<PlanEntity>,
     val reminders: List<ReminderLogEntity>,
     val expenses: List<ExpenseEntity>,
-    val windows: List<SubscriptionWindowEntity>
+    val windows: List<SubscriptionWindowEntity>,
+    val now: Long,
+    val expiringSoonDays: Int
 )
 
 class DashboardViewModel(
     dashboardRepository: DashboardRepository,
-    private val syncRepository: SyncRepository
+    private val syncRepository: SyncRepository,
+    settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     private val _isSyncing = MutableStateFlow(false)
@@ -113,14 +125,16 @@ class DashboardViewModel(
             dashboardRepository.observePlans(),
             dashboardRepository.observeReminderLogs(),
             dashboardRepository.observeExpenses(),
-            dashboardRepository.observeSubscriptionWindows()
-        ) { payments, plans, reminders, expenses, windows ->
+            combine(dashboardRepository.observeSubscriptionWindows(), DayBoundaryTicker.flow(), settingsRepository.observeValue(Constants.EXPIRING_SOON_DAYS_KEY)) { windows, now, warning -> Triple(windows, now, warning) }
+        ) { payments, plans, reminders, expenses, timedWindows ->
             DashboardDataSnapshot(
                 payments = payments,
                 plans = plans,
                 reminders = reminders,
                 expenses = expenses,
-                windows = windows
+                windows = timedWindows.first,
+                now = timedWindows.second,
+                expiringSoonDays = timedWindows.third?.toIntOrNull()?.coerceIn(0, 30) ?: 3
             )
         }
 
@@ -134,19 +148,20 @@ class DashboardViewModel(
             val payments = snapshot.payments.filterNot { it.isVoided }
             val plans = snapshot.plans
             val reminders = snapshot.reminders
-            val expenses = snapshot.expenses
-            val windows = snapshot.windows
+            val expenses = snapshot.expenses.filterNot { it.isVoided }
+            val windows = snapshot.windows.filter { !it.isVoided && it.deletedAt == null }
+            val now = snapshot.now
             val planById = plans.associateBy { it.id }
             val visibleSubscribers = subscribers.filter { it.deletedAt == null }
-            val rows = visibleSubscribers.map { rawSubscriber ->
-                val subscriber = rawSubscriber.copy(
-                    status = SubscriberStatusPolicy.resolve(rawSubscriber.status, rawSubscriber.nextDueDateMillis ?: rawSubscriber.originalExpiryDateMillis)
-                )
+            val rows = visibleSubscribers.map { subscriber ->
                 val plan = planById[subscriber.planId]
+                val subscriberWindows = windows.filter { it.subscriberId == subscriber.id }
                 val summary = BillingCalculator.calculateSubscriberAccount(
                     subscriber = subscriber,
                     plan = plan,
-                    payments = payments.filter { it.subscriberId == subscriber.id }
+                    payments = payments.filter { it.subscriberId == subscriber.id },
+                    windows = subscriberWindows,
+                    nowMillis = now
                 )
                 SubscriberBillingRow(
                     subscriber = subscriber,
@@ -154,12 +169,13 @@ class DashboardViewModel(
                     amountOwed = summary.amountOwed,
                     paymentState = summary.paymentState,
                     nextDueDateMillis = summary.nextDueDateMillis,
-                    summary = summary
+                    summary = summary,
+                    accountState = SubscriberAccountStatePolicy.resolve(subscriber, subscriberWindows, now, snapshot.expiringSoonDays)
                 )
             }
 
             val priority = rows
-                .filter { it.amountOwed > 0.0 || it.subscriber.status in setOf(SubscriberStatus.OVERDUE, SubscriberStatus.SUSPENDED, SubscriberStatus.DISCONNECTED) }
+                .filter { it.amountOwed > 0.0 || it.accountState.billingStatus == BillingStatus.OVERDUE || it.accountState.accessStatus == ServiceAccessStatus.BLOCKED }
                 .sortedByDescending { it.amountOwed }
                 .take(6)
             val windowsWithStatus = windows.map { SubscriptionLedger.withCalculatedStatuses(it) }
@@ -179,7 +195,6 @@ class DashboardViewModel(
                 .sortedBy { it.nextDueDateMillis }
                 .take(8)
 
-            val now = System.currentTimeMillis()
             val zone = ZoneId.systemDefault()
             val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
             val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -189,22 +204,22 @@ class DashboardViewModel(
             val paymentsThisMonth = payments.filter { it.paidAt in monthStart until nextMonthStart }
 
             DashboardUiState(
-                totalSubscribers = visibleSubscribers.size,
-                activeSubscribers = rows.count { it.subscriber.status == SubscriberStatus.ACTIVE },
-                overdueSubscribers = rows.count { it.paymentState == PaymentState.OVERDUE || it.subscriber.status in setOf(SubscriberStatus.OVERDUE, SubscriberStatus.EXPIRED) },
+                totalSubscribers = rows.count { it.accountState.lifecycleStatus == SubscriberLifecycleStatus.CURRENT },
+                activeSubscribers = rows.count { it.accountState.lifecycleStatus == SubscriberLifecycleStatus.CURRENT && it.accountState.billingStatus in setOf(BillingStatus.ACTIVE, BillingStatus.EXPIRING_SOON) },
+                overdueSubscribers = rows.count { it.accountState.billingStatus == BillingStatus.OVERDUE || it.accountState.hasOverdueBalanceDuringCoverage },
                 partialSubscribers = rows.count { it.paymentState == PaymentState.PARTIAL },
-                disconnectedSubscribers = rows.count { it.subscriber.status in setOf(SubscriberStatus.DISCONNECTED, SubscriberStatus.DISCONNECTED_MANUALLY, SubscriberStatus.SUSPENDED) },
+                disconnectedSubscribers = rows.count { it.accountState.accessStatus == ServiceAccessStatus.BLOCKED },
                 expiringToday = rows.count { DateUtils.daysUntil(it.nextDueDateMillis) == 0L },
                 expiringWithinThreeDays = expiringSoon.size,
-                expiredSubscribers = rows.count { it.subscriber.status == SubscriberStatus.EXPIRED },
-                suspendedSubscribers = rows.count { it.subscriber.status == SubscriberStatus.SUSPENDED },
+                expiredSubscribers = rows.count { it.accountState.billingStatus == BillingStatus.EXPIRED },
+                suspendedSubscribers = rows.count { it.accountState.accessStatus == ServiceAccessStatus.BLOCKED && it.subscriber.accessPausesBilling },
                 collectedToday = payments.filter { it.paidAt in todayStart until tomorrowStart }.sumOf { it.amount },
                 collectedThisMonth = paymentsThisMonth.sumOf { it.amount },
-                expectedMonthlyRevenue = rows.filter { it.subscriber.status in setOf(SubscriberStatus.ACTIVE, SubscriberStatus.EXPIRING_SOON) }.sumOf { planById[it.subscriber.planId]?.price ?: 0.0 },
+                expectedMonthlyRevenue = rows.filter { it.accountState.lifecycleStatus == SubscriberLifecycleStatus.CURRENT && it.accountState.billingStatus in setOf(BillingStatus.ACTIVE, BillingStatus.EXPIRING_SOON) }.sumOf { planById[it.subscriber.planId]?.price ?: 0.0 },
                 averagePaymentThisMonth = paymentsThisMonth.map { it.amount }.average().takeUnless { it.isNaN() } ?: 0.0,
                 paymentsThisMonth = paymentsThisMonth.size,
-                pendingManualDisconnections = rows.count { it.subscriber.status == SubscriberStatus.EXPIRED },
-                pendingManualReconnections = rows.count { it.subscriber.status in setOf(SubscriberStatus.DISCONNECTED, SubscriberStatus.DISCONNECTED_MANUALLY) && it.amountOwed <= 0.0 },
+                pendingManualDisconnections = rows.count { it.accountState.billingStatus in setOf(BillingStatus.EXPIRED, BillingStatus.OVERDUE) && it.accountState.accessStatus == ServiceAccessStatus.CONNECTED },
+                pendingManualReconnections = rows.count { it.accountState.accessStatus == ServiceAccessStatus.BLOCKED && it.amountOwed <= 0.0 },
                 totalRevenue = payments.sumOf { it.amount },
                 totalExpenses = expenses.sumOf { it.amount },
                 netIncome = payments.sumOf { it.amount } - expenses.sumOf { it.amount },
@@ -248,11 +263,12 @@ class DashboardViewModel(
 
     class Factory(
         private val dashboardRepository: DashboardRepository,
-        private val syncRepository: SyncRepository
+        private val syncRepository: SyncRepository,
+        private val settingsRepository: SettingsRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return DashboardViewModel(dashboardRepository, syncRepository) as T
+            return DashboardViewModel(dashboardRepository, syncRepository, settingsRepository) as T
         }
     }
 }

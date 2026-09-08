@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -54,17 +55,18 @@ fun PaymentsScreen(
     onRecordPayment: () -> Unit,
     onSubscriberClick: (Long) -> Unit
 ) {
-    val groups by viewModel.groups.collectAsState()
+    val ledgerRows by viewModel.ledgerRows.collectAsState()
+    val query by viewModel.query.collectAsState()
     val methodFilter by viewModel.methodFilter.collectAsState()
     val editState by viewModel.editState.collectAsState()
-    var expandedSubscriberId by remember { mutableStateOf<Long?>(null) }
     var showEditDatePicker by remember { mutableStateOf(false) }
     var paymentToDeleteId by remember { mutableStateOf<Long?>(null) }
     var voidReason by remember { mutableStateOf("") }
+    var cancelLinkedSubscription by remember { mutableStateOf(false) }
 
     if (paymentToDeleteId != null) {
         AlertDialog(
-            onDismissRequest = { paymentToDeleteId = null; voidReason = "" },
+            onDismissRequest = { paymentToDeleteId = null; voidReason = ""; cancelLinkedSubscription = false },
             title = { Text("Void payment") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -75,19 +77,25 @@ fun PaymentsScreen(
                         label = { Text("Reason (required)") },
                         modifier = Modifier.fillMaxWidth(), minLines = 2
                     )
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(checked = cancelLinkedSubscription, onCheckedChange = { cancelLinkedSubscription = it })
+                        Text("Also cancel the linked subscription charge")
+                    }
+                    Text("Leave this off to keep the subscription charge outstanding.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        paymentToDeleteId?.let { viewModel.voidPayment(it, voidReason) }
+                        paymentToDeleteId?.let { viewModel.voidPayment(it, voidReason, cancelLinkedSubscription) }
                         paymentToDeleteId = null
                         voidReason = ""
+                        cancelLinkedSubscription = false
                     },
                     enabled = voidReason.isNotBlank()
                 ) { Text("Void payment", color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { paymentToDeleteId = null; voidReason = "" }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { paymentToDeleteId = null; voidReason = ""; cancelLinkedSubscription = false }) { Text("Cancel") } }
         )
     }
 
@@ -123,6 +131,7 @@ fun PaymentsScreen(
             onReferenceChange = viewModel::onEditReferenceChange,
             onPeriodLabelChange = viewModel::onEditPeriodLabelChange,
             onNotesChange = viewModel::onEditNotesChange,
+            onCorrectionReasonChange = viewModel::onEditCorrectionReasonChange,
             onSave = viewModel::savePaymentEdit
         )
     }
@@ -152,8 +161,18 @@ fun PaymentsScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Payments", style = MaterialTheme.typography.headlineMedium)
-                    Text("Tap a subscriber to view and edit payment history", style = MaterialTheme.typography.bodyLarge)
+                    Text("Chronological payment ledger", style = MaterialTheme.typography.bodyLarge)
                 }
+            }
+
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = viewModel::onSearchQueryChange,
+                    label = { Text("Search subscriber, room, or reference") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             item {
@@ -173,61 +192,22 @@ fun PaymentsScreen(
                 }
             }
 
-            if (groups.isEmpty()) {
+            if (ledgerRows.isEmpty()) {
                 item {
                     Card {
                         Text("No payment records yet.", modifier = Modifier.padding(16.dp))
                     }
                 }
             } else {
-                items(groups, key = { it.subscriber?.id ?: it.hashCode().toLong() }) { group ->
-                    val subscriber = group.subscriber
-                    val subscriberId = subscriber?.id
-                    val isExpanded = expandedSubscriberId == subscriberId
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                expandedSubscriberId = if (isExpanded) null else subscriberId
-                            }
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                Column {
-                                    Text(subscriber?.fullName ?: "Unknown subscriber", style = MaterialTheme.typography.titleMedium)
-                                    Text("${group.payments.size} records / ${CurrencyUtils.format(group.totalPaid)} paid")
-                                    Text("Latest: ${DateUtils.formatDate(group.latestPaidAt)}")
-                                }
-                                Icon(
-                                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null
-                                )
-                            }
-                            if (isExpanded) {
-                                TextButton(
-                                    onClick = { subscriberId?.let(onSubscriberClick) },
-                                    enabled = subscriberId != null
-                                ) {
-                                    Text("Open Subscriber")
-                                }
-                                group.payments.forEach { payment ->
-                                    PaymentHistoryCard(
-                                        payment = payment,
-                                        onEdit = {
-                                            viewModel.beginEdit(
-                                                payment = payment,
-                                                subscriberName = subscriber?.fullName ?: "Unknown subscriber"
-                                            )
-                                        },
-                                        onDelete = { paymentToDeleteId = payment.id; voidReason = "" }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                items(ledgerRows, key = { it.payment.id }) { row ->
+                    PaymentHistoryCard(
+                        payment = row.payment,
+                        subscriberName = row.subscriber?.fullName ?: "Unknown subscriber",
+                        roomLabel = row.subscriber?.roomLabel.orEmpty(),
+                        onOpenSubscriber = { row.subscriber?.id?.let(onSubscriberClick) },
+                        onEdit = { viewModel.beginEdit(row.payment, row.subscriber?.fullName ?: "Unknown subscriber") },
+                        onDelete = { paymentToDeleteId = row.payment.id; voidReason = "" }
+                    )
                 }
             }
         }
@@ -237,6 +217,9 @@ fun PaymentsScreen(
 @Composable
 private fun PaymentHistoryCard(
     payment: PaymentEntity,
+    subscriberName: String,
+    roomLabel: String,
+    onOpenSubscriber: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -247,6 +230,8 @@ private fun PaymentHistoryCard(
         ) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Text(subscriberName, style = MaterialTheme.typography.titleMedium)
+                    if (roomLabel.isNotBlank()) Text(roomLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("${CurrencyUtils.format(payment.amount)} paid by ${payment.method.name}")
                     Text("Expected ${CurrencyUtils.format(payment.expectedAmount)} / discount ${CurrencyUtils.format(payment.discountAmount)} / balance ${CurrencyUtils.format(payment.balanceAfter)}")
                     Text("${payment.periodLabel} / ${DateUtils.formatDate(payment.paidAt)}")
@@ -254,6 +239,7 @@ private fun PaymentHistoryCard(
                     if (payment.notes.isNotBlank()) Text(payment.notes)
                 }
                 Column {
+                    TextButton(onClick = onOpenSubscriber) { Text("Open") }
                     TextButton(onClick = onEdit) {
                         Icon(Icons.Default.Edit, contentDescription = null)
                         Text("Edit")
@@ -282,6 +268,7 @@ private fun PaymentEditDialog(
     onReferenceChange: (String) -> Unit,
     onPeriodLabelChange: (String) -> Unit,
     onNotesChange: (String) -> Unit,
+    onCorrectionReasonChange: (String) -> Unit,
     onSave: () -> Unit
 ) {
     AlertDialog(
@@ -361,6 +348,14 @@ private fun PaymentEditDialog(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("Notes") },
                     minLines = 2
+                )
+                OutlinedTextField(
+                    value = state.correctionReason,
+                    onValueChange = onCorrectionReasonChange,
+                    label = { Text("Correction reason (required)") },
+                    supportingText = { Text("The original payment and receipt will be voided; a corrected receipt will be issued.") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 state.errorMessage?.let { message ->
                     Text(message, color = MaterialTheme.colorScheme.error)

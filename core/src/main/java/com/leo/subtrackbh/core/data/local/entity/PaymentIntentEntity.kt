@@ -43,6 +43,7 @@ enum class PaymentProvider {
     MTN_MOMO,
     AIRTEL_MONEY,
     ZAMTEL,
+    BANK_CARD,
     FLUTTERWAVE,
     DPO,
     PESAPAL,

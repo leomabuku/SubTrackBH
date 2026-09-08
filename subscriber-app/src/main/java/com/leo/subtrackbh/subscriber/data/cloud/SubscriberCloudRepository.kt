@@ -10,6 +10,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.leo.subtrackbh.core.data.local.entity.*
 import com.leo.subtrackbh.subscriber.data.local.db.SubscriberDatabase
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 class SubscriberCloudRepository(
     private val context: Context,
@@ -18,7 +19,7 @@ class SubscriberCloudRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) {
     suspend fun refreshForSignedInUser(): Long {
-        val user = auth.currentUser ?: error("Sign in with Google first")
+        val user = auth.currentUser ?: error("Sign in to your verified account first")
         val email = user.email?.lowercase() ?: error("Google account has no email")
         require(user.isEmailVerified) { "Verify the Google email before using subscriber cloud access" }
 
@@ -43,7 +44,27 @@ class SubscriberCloudRepository(
             phoneNumber = profileDoc.getString("phoneNumber").orEmpty(),
             subscriberEmail = email,
             roomLabel = profileDoc.getString("roomLabel").orEmpty(),
+            roomId = profileDoc.getLong("roomId"),
             status = enumValueOrDefault(profileDoc.getString("status"), SubscriberStatus.PENDING),
+            lifecycleStatus = enumValueOrDefault(
+                profileDoc.getString("lifecycleStatus"),
+                if (profileDoc.getString("status") == SubscriberStatus.INACTIVE.name) SubscriberLifecycleStatus.TERMINATED else SubscriberLifecycleStatus.CURRENT
+            ),
+            accessStatus = enumValueOrDefault(
+                profileDoc.getString("accessStatus"),
+                if (profileDoc.getString("status") in setOf(SubscriberStatus.SUSPENDED.name, SubscriberStatus.DISCONNECTED.name, SubscriberStatus.DISCONNECTED_MANUALLY.name)) ServiceAccessStatus.BLOCKED else ServiceAccessStatus.CONNECTED
+            ),
+            servicePolicyState = enumValueOrDefault(profileDoc.getString("servicePolicyState"), ServicePolicyState.ACTIVE),
+            graceEndsAtMillis = profileDoc.getLong("graceEndsAtMillis"),
+            operatingPeriodId = profileDoc.getString("operatingPeriodId"),
+            accessChangedAtMillis = profileDoc.getLong("accessChangedAtMillis"),
+            accessReason = profileDoc.getString("accessReason").orEmpty(),
+            accessChangedBy = profileDoc.getString("accessChangedBy").orEmpty(),
+            accessPausesBilling = profileDoc.getBoolean("accessPausesBilling") ?: false,
+            terminatedAtMillis = profileDoc.getLong("terminatedAtMillis"),
+            terminationReason = profileDoc.getString("terminationReason").orEmpty(),
+            terminatedBy = profileDoc.getString("terminatedBy").orEmpty(),
+            terminationNote = profileDoc.getString("terminationNote").orEmpty(),
             joinDateMillis = profileDoc.getLong("joinDateMillis") ?: existing?.joinDateMillis ?: System.currentTimeMillis(),
             subscriptionStartDateMillis = profileDoc.getLong("subscriptionStartDateMillis") ?: existing?.subscriptionStartDateMillis ?: System.currentTimeMillis(),
             installDateMillis = profileDoc.getLong("installDateMillis"),
@@ -84,7 +105,7 @@ class SubscriberCloudRepository(
     suspend fun submitSupportTicket(subscriberId: Long, ticket: SupportTicketEntity) {
         val profile = database.subscriberDao().getById(subscriberId) ?: error("Subscriber not found")
         val businessId = profile.ownerId ?: error("Cloud account is not connected")
-        val uid = auth.currentUser?.uid ?: error("Sign in with Google first")
+        val uid = auth.currentUser?.uid ?: error("Sign in to your account first")
         firestore.collection("businesses").document(businessId).collection("supportTickets")
             .document(ticket.remoteId ?: "TICKET_${ticket.createdAt}_$uid")
             .set(mapOf(
@@ -110,15 +131,29 @@ class SubscriberCloudRepository(
     private suspend fun registerDeviceToken(businessId: String, email: String) {
         val user = auth.currentUser ?: return
         val token = FirebaseMessaging.getInstance().token.await()
-        firestore.collection("businesses").document(businessId).collection("subscriberDevices")
-            .document(user.uid).set(mapOf(
+        val prefs = context.getSharedPreferences("subscriber_cloud", Context.MODE_PRIVATE)
+        val installationId = prefs.getString("installation_id", null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString("installation_id", it).apply()
+        }
+        val device = mapOf(
+                "installationId" to installationId,
+                "userId" to user.uid,
+                "role" to "SUBSCRIBER",
                 "subscriberAuthUid" to user.uid,
                 "subscriberEmail" to email,
                 "token" to token,
-                "platform" to "android",
-                "deviceName" to "${Build.MANUFACTURER} ${Build.MODEL}",
+                "platform" to "ANDROID",
+                "model" to "${Build.MANUFACTURER} ${Build.MODEL}",
+                "sessionStatus" to "ACTIVE",
+                "appVersion" to runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull(),
+                "locale" to java.util.Locale.getDefault().toLanguageTag(),
+                "timezone" to java.util.TimeZone.getDefault().id,
                 "updatedAt" to FieldValue.serverTimestamp()
-            ), SetOptions.merge()).await()
+            )
+        val business = firestore.collection("businesses").document(businessId)
+        business.collection("accountDevices").document(installationId).set(device, SetOptions.merge()).await()
+        // Compatibility registration for older push-dispatch jobs during the v2 rollout.
+        business.collection("subscriberDevices").document(user.uid).set(device, SetOptions.merge()).await()
     }
 
     private suspend fun syncPayments(businessId: String, remoteSubscriberId: String, localId: Long) {
@@ -196,6 +231,12 @@ class SubscriberCloudRepository(
                 dateStatus = enumValueOrDefault(doc.getString("dateStatus"), WindowDateStatus.QUEUED),
                 source = enumValueOrDefault(doc.getString("source"), SubscriptionWindowSource.REPAIR),
                 sourceNotes = doc.getString("sourceNotes").orEmpty(),
+                isVoided = doc.getBoolean("isVoided") ?: false,
+                voidReason = doc.getString("voidReason"),
+                voidedAt = doc.getLong("voidedAt"),
+                voidBatchId = doc.getString("voidBatchId"),
+                operatingPeriodId = doc.getString("operatingPeriodId"),
+                deletedAt = doc.getLong("deletedAt"),
                 remoteId = doc.id, ownerId = businessId, syncStatus = SyncState.SYNCED,
                 lastSyncedAt = System.currentTimeMillis()
             )

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -20,6 +22,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,7 +31,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -41,6 +47,8 @@ import com.leo.subtrackbh.domain.reminder.ReminderMessageComposer
 import com.leo.subtrackbh.util.PhoneIntentUtils
 import com.leo.subtrackbh.util.WhatsAppIntentBuilder
 
+private enum class ReminderView(val label: String) { ACTION_NEEDED("Action needed"), UPCOMING("Upcoming"), BLOCKED("Blocked"), HISTORY("History") }
+
 @Composable
 fun RemindersScreen(
     viewModel: RemindersViewModel
@@ -52,6 +60,8 @@ fun RemindersScreen(
     val allCandidates = (uiState.overdue + uiState.endingSoon + uiState.expired + uiState.disconnected)
         .distinctBy { it.subscriber.id }
     val selectedCandidates = allCandidates.filter { it.subscriber.id in selectedSubscriberIds }
+    var selectedView by remember { mutableStateOf(ReminderView.ACTION_NEEDED) }
+    var showComposer by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -63,11 +73,31 @@ fun RemindersScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Reminders", style = MaterialTheme.typography.headlineMedium)
-                Text("Overdue, expiring, expired, disconnected, and group messaging", style = MaterialTheme.typography.bodyLarge)
+                Text("Prioritized account communication", style = MaterialTheme.typography.bodyLarge)
             }
         }
 
         item {
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReminderView.entries.forEach { view ->
+                    val count = when (view) {
+                        ReminderView.ACTION_NEEDED -> (uiState.overdue + uiState.expired).distinctBy { it.subscriber.id }.size
+                        ReminderView.UPCOMING -> uiState.endingSoon.size
+                        ReminderView.BLOCKED -> uiState.disconnected.size
+                        ReminderView.HISTORY -> uiState.logs.size
+                    }
+                    FilterChip(selected = selectedView == view, onClick = { selectedView = view }, label = { Text("${view.label} $count") })
+                }
+            }
+        }
+
+        item {
+            OutlinedButton(onClick = { showComposer = !showComposer }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (showComposer) "Hide broadcast tools" else "Open broadcast tools (${selectedCandidates.size} selected)")
+            }
+        }
+
+        if (showComposer) item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("WhatsApp group message", style = MaterialTheme.typography.titleMedium)
@@ -89,7 +119,7 @@ fun RemindersScreen(
             }
         }
 
-        item {
+        if (showComposer) item {
             BroadcastSelectionCard(
                 selectedCandidates = selectedCandidates,
                 viewModel = viewModel,
@@ -98,16 +128,16 @@ fun RemindersScreen(
             )
         }
 
-        reminderSection("Overdue", uiState.overdue, selectedSubscriberIds, viewModel, context)
-        reminderSection("Ending soon", uiState.endingSoon, selectedSubscriberIds, viewModel, context)
-        reminderSection("Expired", uiState.expired, selectedSubscriberIds, viewModel, context)
-        reminderSection("Disconnected", uiState.disconnected, selectedSubscriberIds, viewModel, context)
+        if (selectedView == ReminderView.ACTION_NEEDED) {
+            reminderSection("Overdue balances", uiState.overdue, selectedSubscriberIds, viewModel, context)
+            reminderSection("Expired coverage", uiState.expired, selectedSubscriberIds, viewModel, context)
+        }
+        if (selectedView == ReminderView.UPCOMING) reminderSection("Upcoming and expiring", uiState.endingSoon, selectedSubscriberIds, viewModel, context)
+        if (selectedView == ReminderView.BLOCKED) reminderSection("Internet blocked", uiState.disconnected, selectedSubscriberIds, viewModel, context)
 
-        item { Text("Reminder log", style = MaterialTheme.typography.titleLarge) }
-
-        if (uiState.logs.isEmpty()) {
+        if (selectedView == ReminderView.HISTORY && uiState.logs.isEmpty()) {
             item { Card { Text("No reminders logged yet", modifier = Modifier.padding(16.dp)) } }
-        } else {
+        } else if (selectedView == ReminderView.HISTORY) {
             items(uiState.logs.take(30), key = { it.id }) { log ->
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

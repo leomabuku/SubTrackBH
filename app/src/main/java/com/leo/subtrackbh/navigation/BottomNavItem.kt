@@ -3,12 +3,9 @@
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.AttachMoney
-import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.ui.graphics.vector.ImageVector
 
 data class BottomNavItem(
@@ -34,28 +31,13 @@ val bottomNavItems = listOf(
         icon = Icons.Default.AttachMoney
     ),
     BottomNavItem(
-        route = Routes.PLANS,
-        label = "Plans",
-        icon = Icons.Default.Wifi
-    ),
-    BottomNavItem(
-        route = Routes.EXPENSES,
-        label = "Expenses",
-        icon = Icons.Default.ReceiptLong
-    ),
-    BottomNavItem(
         route = Routes.REMINDERS,
         label = "Reminders",
         icon = Icons.Default.Notifications
     ),
     BottomNavItem(
-        route = Routes.ACCOUNTING,
-        label = "Business",
-        icon = Icons.Default.Assessment
-    ),
-    BottomNavItem(
-        route = Routes.SETTINGS,
-        label = "Settings",
-        icon = Icons.Default.Settings
+        route = Routes.MORE,
+        label = "More",
+        icon = Icons.Default.MoreHoriz
     )
 )

@@ -78,10 +78,11 @@ fun PlansScreen(
                     }
                 }
             } else {
-                items(plans, key = { it.id }) { plan ->
+                items(plans, key = { it.plan.id }) { row ->
                     PlanCard(
-                        plan = plan,
-                        onClick = { onPlanClick(plan.id) }
+                        plan = row.plan,
+                        subscriberCount = row.currentSubscriberCount,
+                        onClick = { onPlanClick(row.plan.id) }
                     )
                 }
             }
@@ -92,6 +93,7 @@ fun PlansScreen(
 @Composable
 private fun PlanCard(
     plan: PlanEntity,
+    subscriberCount: Int,
     onClick: () -> Unit
 ) {
     Card(
@@ -112,13 +114,14 @@ private fun PlanCard(
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(
-                text = "Cycle: ${plan.billingCycle.name}",
+                text = "${plan.billingDurationDays} days · ${plan.billingCycle.name} · $subscriberCount current subscriber(s)",
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(
                 text = "Speed: ${plan.speedLabel.ifBlank { "Not specified" }}",
                 style = MaterialTheme.typography.bodyMedium
             )
+            Text("Devices: ${plan.allowedDevices}${plan.maxDevices?.let { " included / $it maximum" } ?: " included"}")
             Text(
                 text = "Description: ${plan.description.ifBlank { "No description" }}",
                 style = MaterialTheme.typography.bodySmall

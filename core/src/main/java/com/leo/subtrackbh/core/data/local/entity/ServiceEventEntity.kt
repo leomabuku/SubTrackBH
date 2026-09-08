@@ -38,6 +38,8 @@ data class ServiceEventEntity(
 
 enum class ServiceEventType {
     CONNECTED,
+    BLOCKED,
+    UNBLOCKED,
     ADMIN_DISCONNECTED,
     RECONNECTED,
     TERMINATED,

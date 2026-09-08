@@ -1,0 +1,15 @@
+substitutions:
+  _IMAGE: africa-south1-docker.pkg.dev/subtrackbh-b22f2/subtrack/subtrack-payments:latest
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file
+      - backend/Dockerfile
+      - --tag
+      - ${_IMAGE}
+      - .
+
+images:
+  - ${_IMAGE}

@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
 enum class RecordSection(val label: String) {
-    PROFILE("Profile & service"), PAYMENTS("Payments"), BILLING("Billing windows"),
-    ALLOCATIONS("Payment allocations"), INVOICES("Invoices"), RECEIPTS("Receipts"), ACCOUNTING("Ledger impact")
+    PROFILE("Subscriber master record"), PAYMENTS("Cash receipts"), BILLING("Subscription charges"),
+    ALLOCATIONS("Cash application"), INVOICES("Sales invoices"), RECEIPTS("Official receipts"), ACCOUNTING("General journal entries")
 }
 
 data class ReconciliationWorkspaceState(
@@ -66,6 +66,53 @@ class ReconciliationWorkspaceViewModel(
     fun updateSubscriber(value: SubscriberEntity) = mutate { it.copy(subscriber = value) }
     fun updatePayment(value: PaymentEntity) = mutate { it.copy(payments = it.payments.replace(value) { row -> row.id }) }
     fun updateWindow(value: SubscriptionWindowEntity) = mutate { it.copy(windows = it.windows.replace(value) { row -> row.id }) }
+    fun deleteWindow(id: Long, reason: String) = mutate { snapshot ->
+        require(reason.isNotBlank()) { "A deletion reason is required" }
+        val now = System.currentTimeMillis()
+        val linkedInvoiceIds = snapshot.invoices
+            .filter { it.subscriptionWindowId == id && !it.isVoided }
+            .map { it.id }
+            .toSet()
+        snapshot.copy(
+            windows = snapshot.windows.map { window ->
+                if (window.id == id) window.copy(
+                    deletedAt = now,
+                    source = SubscriptionWindowSource.REPAIR,
+                    sourceNotes = reason.trim()
+                ) else window
+            },
+            allocations = snapshot.allocations.map { allocation ->
+                if (allocation.subscriptionWindowId == id) allocation.copy(
+                    subscriptionWindowId = null,
+                    allocationType = PaymentAllocationType.ACCOUNT_CREDIT,
+                    notes = listOf(allocation.notes, "Reclassified to customer credit: ${reason.trim()}")
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                ) else allocation
+            },
+            invoices = snapshot.invoices.map { invoice ->
+                if (invoice.id in linkedInvoiceIds) invoice.copy(
+                    isVoided = true,
+                    status = InvoiceStatus.CANCELLED,
+                    voidReason = reason.trim(),
+                    reversedAt = now
+                ) else invoice
+            },
+            payments = snapshot.payments.map { payment ->
+                if (payment.invoiceId in linkedInvoiceIds) payment.copy(
+                    invoiceId = null,
+                    notes = listOf(payment.notes, "Cash left unapplied after service-period deletion")
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                ) else payment
+            },
+            receipts = snapshot.receipts.map { receipt ->
+                if (receipt.invoiceId in linkedInvoiceIds) receipt.copy(
+                    invoiceId = null,
+                    notes = listOf(receipt.notes, "Source invoice cancelled during reconciliation")
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                ) else receipt
+            }
+        )
+    }
     fun updateAllocation(value: PaymentAllocationEntity) = mutate { it.copy(allocations = it.allocations.replace(value) { row -> row.id }) }
     fun removeAllocation(id: Long) = mutate { snapshot ->
         val removed = snapshot.allocations.firstOrNull { it.id == id }
@@ -114,7 +161,7 @@ class ReconciliationWorkspaceViewModel(
         val original = current.original ?: return
         val draft = current.draft ?: return
         if (!current.canApply) {
-            form.value = current.copy(message = "Enter a reason and confirm the full before/after preview")
+            form.value = current.copy(message = "Enter an adjustment narrative and confirm the posting preview")
             return
         }
         form.value = current.copy(isSaving = true, message = null)
@@ -125,7 +172,7 @@ class ReconciliationWorkspaceViewModel(
                     form.value = form.value.copy(
                         original = saved, draft = saved, originalImpact = records.impact(saved), proposedImpact = records.impact(saved),
                         reason = "", previewAcknowledged = false, isSaving = false,
-                        message = "All reconciled records were saved as batch $batchId and queued for cloud sync",
+                        message = "Adjustment batch $batchId was posted locally and queued for cloud synchronisation",
                         lastBatchId = batchId,
                         syncRequestId = form.value.syncRequestId + 1
                     )
@@ -143,7 +190,7 @@ class ReconciliationWorkspaceViewModel(
                     val restored = records.load(subscriberId)
                     form.value = form.value.copy(
                         original = restored, draft = restored, originalImpact = records.impact(restored), proposedImpact = records.impact(restored),
-                        lastBatchId = null, message = "Reconciliation batch reversed and queued for cloud sync",
+                        lastBatchId = null, message = "The adjustment batch was reversed and queued for cloud synchronisation",
                         previewAcknowledged = false, syncRequestId = form.value.syncRequestId + 1
                     )
                 }

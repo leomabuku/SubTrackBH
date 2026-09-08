@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.IosShare
@@ -69,13 +70,17 @@ fun SettingsScreen(
         context.getSharedPreferences("subtrack_ui_sections", android.content.Context.MODE_PRIVATE)
     }
     var expandedSection by remember {
-        mutableStateOf(sectionPrefs.getString("settings_expanded_section", "Appearance") ?: "Appearance")
+        mutableStateOf(sectionPrefs.getString("settings_expanded_section", "") ?: "")
     }
+    var settingsSearch by remember { mutableStateOf("") }
+    fun matches(vararg terms: String): Boolean = settingsSearch.isBlank() || terms.any { it.contains(settingsSearch, ignoreCase = true) }
     fun setExpandedSection(value: String) {
         expandedSection = value
         sectionPrefs.edit().putString("settings_expanded_section", value).apply()
     }
     var expandedTemplateId by remember { mutableStateOf<Long?>(null) }
+    var editingRoomId by remember { mutableStateOf<Long?>(null) }
+    var editingRoomLabel by remember { mutableStateOf("") }
     var showDowntimeStartPicker by remember { mutableStateOf(false) }
     var showDowntimeEndPicker by remember { mutableStateOf(false) }
     val calculatedDowntimeDays = DateUtils.daysBetweenInclusive(state.downtimeStartMillis, state.downtimeEndMillis)
@@ -159,15 +164,25 @@ fun SettingsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Settings", style = MaterialTheme.typography.headlineMedium)
-                Text("Tap a section to manage the app", style = MaterialTheme.typography.bodyLarge)
+                Text("Choose a focused destination", style = MaterialTheme.typography.bodyLarge)
             }
+        }
+
+        item {
+            OutlinedTextField(
+                value = settingsSearch,
+                onValueChange = { settingsSearch = it },
+                label = { Text("Search settings") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         state.message?.let { message ->
             item { Card { Text(message, modifier = Modifier.padding(16.dp)) } }
         }
 
-        item {
+        if (matches("Appearance", "theme", "dark", "light")) item {
             SettingsSection("Appearance", expandedSection, ::setExpandedSection) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -183,7 +198,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        if (matches("Business", "billing", "mode", "accounting")) item {
             SettingsSection("Business Mode", expandedSection, ::setExpandedSection) {
                 Text("Setup Mode allows corrections. Live Mode requires reasons and creates audit history for sensitive actions.")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -201,7 +216,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        if (matches("Cloud", "Google", "backup", "sync", "diagnostics")) item {
             SettingsSection("Cloud Sync", expandedSection, ::setExpandedSection) {
                 Text(if (state.cloudSignedIn) "Connected as ${state.cloudEmail}" else "Sign in with the approved Google administrator account to enable cloud sync.")
                 Button(
@@ -235,7 +250,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        if (matches("Messaging", "WhatsApp", "contact")) item {
             SettingsSection("Messaging", expandedSection, ::setExpandedSection) {
                 OutlinedTextField(
                     value = state.whatsappGroupLink,
@@ -251,7 +266,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        if (matches("Security", "PIN")) item {
             SettingsSection("PIN Security", expandedSection, ::setExpandedSection) {
                 OutlinedTextField(value = state.currentPin, onValueChange = viewModel::onCurrentPinChange, modifier = Modifier.fillMaxWidth(), label = { Text("Current PIN") }, singleLine = true)
                 OutlinedTextField(value = state.newPin, onValueChange = viewModel::onNewPinChange, modifier = Modifier.fillMaxWidth(), label = { Text("New PIN") }, singleLine = true)
@@ -261,7 +276,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        if (matches("Rooms", "location", "rename")) item {
             SettingsSection("Rooms", expandedSection, ::setExpandedSection) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = state.newRoomLabel, onValueChange = viewModel::onNewRoomLabelChange, modifier = Modifier.weight(1f), label = { Text("Room label") }, singleLine = true)
@@ -271,19 +286,42 @@ fun SettingsScreen(
                     }
                 }
                 state.rooms.forEach { room ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(room.label, style = MaterialTheme.typography.titleMedium)
-                            Text(if (room.isActive) "Available" else "Removed")
+                    if (editingRoomId == room.id) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = editingRoomLabel,
+                                onValueChange = { editingRoomLabel = it },
+                                label = { Text("Room name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    viewModel.renameRoom(room.id, editingRoomLabel)
+                                    editingRoomId = null
+                                },
+                                enabled = editingRoomLabel.isNotBlank()
+                            ) { Text("Save") }
                         }
-                        if (room.isActive) {
-                            TextButton(onClick = { viewModel.archiveRoom(room.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = null)
-                                Text("Remove")
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(room.label, style = MaterialTheme.typography.titleMedium)
+                                Text(if (room.isActive) "Available" else "Archived")
+                            }
+                            if (room.isActive) {
+                                TextButton(onClick = { editingRoomId = room.id; editingRoomLabel = room.label }) {
+                                    Icon(Icons.Default.Edit, contentDescription = null)
+                                    Text("Rename")
+                                }
+                                TextButton(onClick = { viewModel.archiveRoom(room.id) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = null)
+                                    Text("Archive")
+                                }
                             }
                         }
                     }
@@ -291,8 +329,12 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        if (matches("Business", "billing", "downtime", "days", "credit")) item {
             SettingsSection("Days and Downtime", expandedSection, ::setExpandedSection) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = state.expiringSoonDays, onValueChange = viewModel::onExpiringSoonDaysChange, modifier = Modifier.weight(1f), label = { Text("Expiring warning days") }, singleLine = true)
+                    Button(onClick = viewModel::saveExpiringSoonDays) { Text("Save") }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = state.globalCreditDays, onValueChange = viewModel::onGlobalCreditDaysChange, modifier = Modifier.weight(1f), label = { Text("Extra days") }, singleLine = true)
                     Button(onClick = viewModel::awardExtraDaysToAll) { Text("Award All") }
@@ -335,7 +377,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        if (matches("Messaging", "Templates", "notice", "reminder")) item {
             SettingsSection("Templates", expandedSection, ::setExpandedSection) {
                 if (state.templateId == null) {
                     OutlinedTextField(value = state.templateKey, onValueChange = viewModel::onTemplateKeyChange, modifier = Modifier.fillMaxWidth(), label = { Text("New template key") }, singleLine = true)
@@ -392,7 +434,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
+        if (matches("Cloud", "Backup", "Restore", "import", "export", "diagnostics")) item {
             SettingsSection("Backup and Restore", expandedSection, ::setExpandedSection) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),

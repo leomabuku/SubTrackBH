@@ -1,0 +1,91 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "subtrack-payments",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-06",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "triggers": {
+    "crons": ["5 22 * * *"]
+  },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "subtrackbh-b22f2",
+    "SUBTRACK_ENVIRONMENT": "SANDBOX",
+    "PAYMENT_PROVIDER_MODE": "MOCK",
+    "ROUTER_MODE": "MOCK",
+    "APPLE_AUTH_ENABLED": "false",
+    "DEFAULT_GRACE_PERIOD_DAYS": "7",
+    "WEB_ALLOWED_ORIGINS": "http://localhost:4173,http://localhost:5173",
+    "SUBTRACK_PAYMENT_PRODUCTION_ENABLED": "false",
+    "MTN_API_MODE": "MADAPI_PAYMENTS_V1",
+    "MTN_MADAPI_BASE_URL": "https://api.mtn.com/v1",
+    "MTN_MADAPI_COUNTRY_CODE": "ZM",
+    "MTN_MADAPI_CURRENCY": "ZMW",
+    "MTN_MADAPI_PAYMENT_PATH": "/payments",
+    "MTN_MADAPI_CALLING_SYSTEM": "SUBTRACK_BH",
+    "MTN_MADAPI_CHANNEL_ID": "APP",
+    "MTN_MOMO_BASE_URL": "https://sandbox.momodeveloper.mtn.com",
+    "MTN_MOMO_TARGET_ENVIRONMENT": "sandbox",
+    "MTN_MOMO_CURRENCY": "EUR",
+    "AIRTEL_MONEY_BASE_URL": "https://openapiuat.airtel.africa",
+    "AIRTEL_MONEY_COUNTRY": "ZM",
+    "AIRTEL_MONEY_CURRENCY": "ZMW"
+  },
+  "env": {
+    "staging": {
+      "name": "subtrack-payments-staging",
+      "vars": {
+        "FIREBASE_PROJECT_ID": "subtrackbh-b22f2",
+        "SUBTRACK_ENVIRONMENT": "SANDBOX",
+        "PAYMENT_PROVIDER_MODE": "MOCK",
+        "ROUTER_MODE": "MOCK",
+        "APPLE_AUTH_ENABLED": "false",
+        "DEFAULT_GRACE_PERIOD_DAYS": "7",
+        "WEB_ALLOWED_ORIGINS": "http://localhost:4173,http://localhost:5173",
+        "SUBTRACK_PAYMENT_PRODUCTION_ENABLED": "false",
+        "MTN_API_MODE": "MADAPI_PAYMENTS_V1",
+        "MTN_MADAPI_BASE_URL": "https://api.mtn.com/v1",
+        "MTN_MADAPI_COUNTRY_CODE": "ZM",
+        "MTN_MADAPI_CURRENCY": "ZMW",
+        "MTN_MADAPI_PAYMENT_PATH": "/payments",
+        "MTN_MADAPI_CALLING_SYSTEM": "SUBTRACK_BH",
+        "MTN_MADAPI_CHANNEL_ID": "APP",
+        "MTN_MOMO_BASE_URL": "https://sandbox.momodeveloper.mtn.com",
+        "MTN_MOMO_TARGET_ENVIRONMENT": "sandbox",
+        "MTN_MOMO_CURRENCY": "EUR",
+        "AIRTEL_MONEY_BASE_URL": "https://openapiuat.airtel.africa",
+        "AIRTEL_MONEY_COUNTRY": "ZM",
+        "AIRTEL_MONEY_CURRENCY": "ZMW"
+      }
+    },
+    "production": {
+      "name": "subtrack-payments",
+      "vars": {
+        "FIREBASE_PROJECT_ID": "subtrackbh-b22f2",
+        "SUBTRACK_ENVIRONMENT": "PRODUCTION",
+        "PAYMENT_PROVIDER_MODE": "CONFIG_REQUIRED",
+        "ROUTER_MODE": "CONFIG_REQUIRED",
+        "APPLE_AUTH_ENABLED": "false",
+        "DEFAULT_GRACE_PERIOD_DAYS": "7",
+        "WEB_ALLOWED_ORIGINS": "",
+        "SUBTRACK_PAYMENT_PRODUCTION_ENABLED": "false",
+        "MTN_API_MODE": "MADAPI_PAYMENTS_V1",
+        "MTN_MADAPI_BASE_URL": "https://api.mtn.com/v1",
+        "MTN_MADAPI_COUNTRY_CODE": "ZM",
+        "MTN_MADAPI_CURRENCY": "ZMW",
+        "MTN_MADAPI_PAYMENT_PATH": "/payments",
+        "MTN_MADAPI_CALLING_SYSTEM": "SUBTRACK_BH",
+        "MTN_MADAPI_CHANNEL_ID": "APP",
+        "MTN_MOMO_BASE_URL": "https://proxy.momoapi.mtn.com",
+        "MTN_MOMO_TARGET_ENVIRONMENT": "mtnzambia",
+        "MTN_MOMO_CURRENCY": "ZMW",
+        "AIRTEL_MONEY_BASE_URL": "https://openapi.airtel.africa",
+        "AIRTEL_MONEY_COUNTRY": "ZM",
+        "AIRTEL_MONEY_CURRENCY": "ZMW"
+      }
+    }
+  }
+}

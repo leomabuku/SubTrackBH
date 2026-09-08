@@ -29,7 +29,10 @@ class PlanRepository(
         )
     )
 
-    suspend fun delete(plan: PlanEntity) = planDao.delete(plan)
+    /** Plans are archived so historical subscription snapshots remain explainable. */
+    suspend fun delete(plan: PlanEntity) = planDao.update(
+        plan.copy(isActive = false, syncStatus = SyncState.PENDING_SYNC, updatedAt = System.currentTimeMillis())
+    )
 
     suspend fun getById(planId: Long): PlanEntity? = planDao.getById(planId)
 }

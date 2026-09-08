@@ -34,6 +34,9 @@ interface MessageTemplateDao {
     @Query("SELECT * FROM message_templates WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): MessageTemplateEntity?
 
+    @Query("SELECT * FROM message_templates WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun getByRemoteId(remoteId: String): MessageTemplateEntity?
+
     @Query("DELETE FROM message_templates WHERE id = :id")
     suspend fun deleteById(id: Long): Int
 }

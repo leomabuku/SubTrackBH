@@ -39,13 +39,13 @@ fun JournalScreen(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(txn.transactionNumber, style = MaterialTheme.typography.titleSmall)
-                            Text(DateUtils.formatDate(txn.transactionDate), style = MaterialTheme.typography.bodySmall)
+                            Text("Journal ${txn.transactionNumber}", style = MaterialTheme.typography.titleSmall)
+                            Text("Posting date ${DateUtils.formatDate(txn.transactionDate)}", style = MaterialTheme.typography.bodySmall)
                         }
                         Text(txn.description, style = MaterialTheme.typography.bodyLarge)
                         Spacer(Modifier.height(4.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Type: ${txn.transactionType}", style = MaterialTheme.typography.bodyMedium)
+                            Text("${txn.transactionType.name.replace('_', ' ')} · Dr account #${txn.debitAccountId} / Cr account #${txn.creditAccountId}", style = MaterialTheme.typography.bodyMedium)
                             Text(CurrencyUtils.format(txn.amount), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
                         }
                         if (txn.isReversed) {

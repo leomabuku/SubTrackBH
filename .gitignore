@@ -9,6 +9,14 @@ local.properties
 captures/
 .DS_Store
 .codex-spreadsheet-inspect/
+**/node_modules/
+**/dist/
+**/.wrangler/
+**/.cache/
+*.tsbuildinfo
+web-app/vite.config.js
+web-app/vite.config.d.ts
+cloudflare-worker/worker-configuration.d.ts
 
 # Signing and service credentials
 *.jks
@@ -22,9 +30,13 @@ secrets/
 .env
 .env.*
 !.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
 
 # Local logs and diagnostic output
 *.log
+*.cpuprofile
 files.txt
 
 # Backups, exports, and financial audit material can contain subscriber PII.

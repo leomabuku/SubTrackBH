@@ -2,6 +2,8 @@
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -9,6 +11,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -67,57 +72,73 @@ fun SubTrackBHApp() {
     }
 
     SubTrackBHTheme(darkTheme = themeSetting?.value == "dark") {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = Color.Transparent,
-            bottomBar = {
-                if (showBottomBar) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
-                        tonalElevation = NavigationBarDefaults.Elevation
-                    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp && showBottomBar
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useRail) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f)) {
                         bottomNavItems.forEach { item ->
-                            val selected = currentDestination?.hierarchy?.any { it.route == item.route } == true
-
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    navController.navigate(item.route) {
-                                        popUpTo(Routes.DASHBOARD) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = {
-                                    androidx.compose.material3.Icon(
-                                        imageVector = item.icon,
-                                        contentDescription = item.label
-                                    )
-                                },
-                                label = { Text(item.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            NavigationRailItem(
+                                selected = isNavigationSelected(currentDestination?.route, item.route),
+                                onClick = { navigateTopLevel(navController, item.route) },
+                                icon = { androidx.compose.material3.Icon(item.icon, contentDescription = item.label) },
+                                label = { Text(item.label) }
                             )
                         }
                     }
                 }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(innerPadding)
-            ) {
-                SubTrackNavHost(navController = navController)
+                Scaffold(
+                    modifier = Modifier.weight(1f),
+                    containerColor = Color.Transparent,
+                    bottomBar = {
+                        if (showBottomBar && !useRail) {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
+                                tonalElevation = NavigationBarDefaults.Elevation
+                            ) {
+                                bottomNavItems.forEach { item ->
+                                    NavigationBarItem(
+                                        selected = isNavigationSelected(currentDestination?.route, item.route),
+                                        onClick = { navigateTopLevel(navController, item.route) },
+                                        icon = { androidx.compose.material3.Icon(item.icon, contentDescription = item.label) },
+                                        label = { Text(item.label, maxLines = 1) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(innerPadding)
+                    ) {
+                        SubTrackNavHost(navController = navController)
+                    }
+                }
             }
         }
+    }
+}
+
+private fun isNavigationSelected(currentRoute: String?, itemRoute: String): Boolean {
+    if (currentRoute == itemRoute) return true
+    return itemRoute == Routes.MORE && currentRoute in setOf(
+        Routes.PLANS, Routes.EXPENSES, Routes.ACCOUNTING, Routes.SETTINGS,
+        Routes.CHART_OF_ACCOUNTS, Routes.JOURNAL, Routes.RECONCILIATION,
+        Routes.DAILY_CLOSING, Routes.MONTHLY_CLOSING
+    )
+}
+
+private fun navigateTopLevel(navController: androidx.navigation.NavHostController, route: String) {
+    navController.navigate(route) {
+        popUpTo(Routes.DASHBOARD) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }

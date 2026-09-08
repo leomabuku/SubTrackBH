@@ -15,6 +15,7 @@ import com.leo.subtrackbh.core.data.local.entity.SubscriberStatus
 import com.leo.subtrackbh.core.data.local.entity.SubscriptionWindowEntity
 import com.leo.subtrackbh.core.data.local.entity.WindowDateStatus
 import com.leo.subtrackbh.core.data.repository.PaymentRepository
+import com.leo.subtrackbh.core.data.repository.AccountPostingService
 import com.leo.subtrackbh.core.data.repository.PlanRepository
 import com.leo.subtrackbh.core.data.repository.SubscriberRepository
 import com.leo.subtrackbh.core.data.repository.SubscriptionLedgerRepository
@@ -51,8 +52,8 @@ class AddSubscriptionViewModel(
     private val subscriberId: Long,
     private val subscriberRepository: SubscriberRepository,
     private val planRepository: PlanRepository,
-    private val paymentRepository: PaymentRepository,
-    private val ledgerRepository: SubscriptionLedgerRepository
+    private val ledgerRepository: SubscriptionLedgerRepository,
+    private val postingService: AccountPostingService
 ) : ViewModel() {
     private val form = MutableStateFlow(AddSubscriptionUiState(subscriberId = subscriberId))
 
@@ -172,79 +173,34 @@ class AddSubscriptionViewModel(
         viewModelScope.launch {
             try {
                 val now = System.currentTimeMillis()
-                val window = ledgerRepository.createManualWindow(
-                    subscriber = subscriber,
-                    plan = plan,
-                    requestedStartMillis = current.startDateMillis,
-                    queueAfterExisting = current.queueAfterExisting,
-                    amountPaid = amountPaid,
-                    discountAmount = discountAmount,
-                    notes = current.notes.trim(),
-                    nowMillis = now
-                )
-                if (amountPaid > 0.0) {
-                    val paidAt = if (current.paymentDateSpecified) current.paymentDateMillis else now
-                    val payment = PaymentEntity(
+                val paidAt = if (current.paymentDateSpecified) current.paymentDateMillis else now
+                val payment = amountPaid.takeIf { it > 0.0 }?.let {
+                    PaymentEntity(
                         subscriberId = subscriber.id,
-                        amount = amountPaid,
+                        packageId = plan.id,
+                        amount = it,
                         expectedAmount = expectedAmount,
                         grossExpectedAmount = expectedAmount,
                         discountAmount = discountAmount,
                         netExpectedAmount = (expectedAmount - discountAmount).coerceAtLeast(0.0),
-                        periodStartMillis = window.startDateMillis,
-                        periodEndMillis = window.endDateMillis,
-                        cycleDays = window.durationDays,
-                        carriedBalanceBefore = 0.0,
-                        balanceAfter = window.balance,
+                        balanceAfter = (expectedAmount - discountAmount - it).coerceAtLeast(0.0),
                         method = current.paymentMethod,
                         reference = current.reference.trim(),
-                        periodLabel = SubscriptionLedger.humanCycle(window),
+                        receivedBy = "Admin",
+                        periodLabel = plan.name,
                         paidAt = paidAt,
                         paymentDateSpecified = current.paymentDateSpecified,
                         notes = current.notes.trim()
                     )
-                    val paymentId = paymentRepository.insert(payment)
-                    ledgerRepository.saveAllocations(
-                        listOf(
-                            PaymentAllocationEntity(
-                                subscriberId = subscriber.id,
-                                paymentId = paymentId,
-                                subscriptionWindowId = window.id,
-                                allocationType = PaymentAllocationType.NEW_SUBSCRIPTION,
-                                amount = amountPaid,
-                                notes = "Manual subscription payment for ${SubscriptionLedger.humanCycle(window)}"
-                            )
-                        )
-                    )
                 }
-                val updatedWindows = (current.existingWindows + window)
-                    .map { SubscriptionLedger.withCalculatedStatuses(it, now) }
-                val nextStatus = if (!current.reactivateSubscriber &&
-                    subscriber.status in setOf(SubscriberStatus.SUSPENDED, SubscriberStatus.DISCONNECTED)
-                ) {
-                    subscriber.status
-                } else {
-                    when {
-                        updatedWindows.any { it.dateStatus == WindowDateStatus.ACTIVE } -> SubscriberStatus.ACTIVE
-                        updatedWindows.any { it.dateStatus == WindowDateStatus.OVERDUE } -> SubscriberStatus.OVERDUE
-                        else -> SubscriberStatus.PENDING
-                    }
-                }
-                subscriberRepository.updateSubscriber(
-                    subscriber.copy(
-                        planId = plan.id,
-                        subscriptionStartDateMillis = minOf(subscriber.subscriptionStartDateMillis, window.startDateMillis),
-                        originalExpiryDateMillis = subscriber.originalExpiryDateMillis ?: window.endDateMillis,
-                        nextDueDateMillis = updatedWindows.maxOfOrNull { it.endDateMillis } ?: window.endDateMillis,
-                        lastPaymentDateMillis = if (amountPaid > 0.0) {
-                            if (current.paymentDateSpecified) current.paymentDateMillis else now
-                        } else {
-                            subscriber.lastPaymentDateMillis
-                        },
-                        billingDurationDays = plan.billingDurationDays,
-                        status = nextStatus,
-                        updatedAt = now
-                    )
+                postingService.postSubscription(
+                    subscriberId = subscriber.id,
+                    plan = plan,
+                    requestedStartMillis = current.startDateMillis,
+                    queueAfterExisting = current.queueAfterExisting,
+                    discountAmount = discountAmount,
+                    notes = current.notes.trim(),
+                    payment = payment
                 )
                 form.value = form.value.copy(saveSuccess = true)
             } catch (error: Exception) {
@@ -261,8 +217,8 @@ class AddSubscriptionViewModel(
         private val subscriberId: Long,
         private val subscriberRepository: SubscriberRepository,
         private val planRepository: PlanRepository,
-        private val paymentRepository: PaymentRepository,
-        private val ledgerRepository: SubscriptionLedgerRepository
+        private val ledgerRepository: SubscriptionLedgerRepository,
+        private val postingService: AccountPostingService
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -270,8 +226,8 @@ class AddSubscriptionViewModel(
                 subscriberId = subscriberId,
                 subscriberRepository = subscriberRepository,
                 planRepository = planRepository,
-                paymentRepository = paymentRepository,
-                ledgerRepository = ledgerRepository
+                ledgerRepository = ledgerRepository,
+                postingService = postingService
             ) as T
     }
 }

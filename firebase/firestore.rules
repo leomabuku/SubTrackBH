@@ -1,0 +1,54 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function account(businessId) {
+      return get(/databases/$(database)/documents/businesses/$(businessId)/userAccounts/$(request.auth.uid));
+    }
+    function roles(businessId) { return account(businessId).data.roles; }
+    function staff(businessId) {
+      return signedIn() && ("OWNER" in roles(businessId) || "ADMIN" in roles(businessId) ||
+        "ACCOUNTANT" in roles(businessId) || "SUPPORT_AGENT" in roles(businessId));
+    }
+    function ownerOrAdmin(businessId) {
+      return signedIn() && ("OWNER" in roles(businessId) || "ADMIN" in roles(businessId));
+    }
+    function link(businessId) {
+      return get(/databases/$(database)/documents/businesses/$(businessId)/subscriberAccountLinks/$(request.auth.uid));
+    }
+    function linkedTo(businessId, subscriberRemoteId) {
+      return signedIn() && link(businessId).data.status == "LINKED" &&
+        link(businessId).data.subscriberRemoteId == subscriberRemoteId;
+    }
+
+    match /businessDirectory/{id} { allow read: if signedIn(); allow write: if false; }
+    match /businesses/{businessId} {
+      allow read: if staff(businessId);
+      allow write: if ownerOrAdmin(businessId);
+
+      match /userAccounts/{uid} { allow read: if staff(businessId) || (signedIn() && uid == request.auth.uid); allow write: if ownerOrAdmin(businessId); }
+      match /subscriberAccountLinks/{uid} { allow read: if ownerOrAdmin(businessId) || (signedIn() && uid == request.auth.uid); allow write: if false; }
+      match /accountDevices/{deviceId} {
+        allow read: if staff(businessId) || (signedIn() && resource.data.userUid == request.auth.uid);
+        allow create: if signedIn() && request.resource.data.userUid == request.auth.uid;
+        allow update: if ownerOrAdmin(businessId) || (signedIn() && resource.data.userUid == request.auth.uid && request.resource.data.userUid == request.auth.uid);
+        allow delete: if false;
+      }
+      match /subscriberDevices/{deviceId} { allow read: if staff(businessId); allow create, update: if signedIn() && request.resource.data.userUid == request.auth.uid; allow delete: if false; }
+      match /subscribers/{subscriberId} { allow read: if staff(businessId) || linkedTo(businessId, subscriberId); allow write: if false; }
+
+      match /{collection}/{recordId} {
+        allow read: if staff(businessId) || linkedTo(businessId, resource.data.subscriberRemoteId);
+        allow write: if ownerOrAdmin(businessId) || (staff(businessId) && collection in ["supportTickets", "reminderLogs"]);
+      }
+      match /conversations/{conversationId}/messages/{messageId} {
+        allow read: if staff(businessId) || (signedIn() &&
+          get(/databases/$(database)/documents/businesses/$(businessId)/conversations/$(conversationId)).data.userUid == request.auth.uid);
+        allow write: if false;
+      }
+    }
+
+    match /sandboxBusinesses/{businessId}/{document=**} { allow read, write: if false; }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

@@ -26,6 +26,8 @@ object Routes {
     const val REMINDERS = "reminders"
     const val REPORTS = "reports"
     const val SETTINGS = "settings"
+    const val MORE = "more"
+    const val CLOUD_OPERATIONS = "cloud_operations"
 
     // Accounting & Business Control
     const val ACCOUNTING = "accounting"

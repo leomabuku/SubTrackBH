@@ -42,9 +42,19 @@ import com.leo.subtrackbh.core.data.local.entity.*
         PaymentWebhookLogEntity::class,
         SettlementEntity::class,
         ServiceEventEntity::class,
-        RecordReconciliationBatchEntity::class
+        RecordReconciliationBatchEntity::class,
+        UserAccountEntity::class,
+        SubscriberAccountLinkEntity::class,
+        AccountDeviceEntity::class,
+        ConversationEntity::class,
+        ConversationMessageEntity::class,
+        MessageReadStateEntity::class,
+        AnnouncementEntity::class,
+        OperatingPeriodEntity::class,
+        NetworkDeviceEntity::class,
+        RouterCommandEntity::class
     ],
-    version = 12,
+    version = 14,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -79,4 +89,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun paymentIntegrationDao(): PaymentIntegrationDao
     abstract fun serviceEventDao(): ServiceEventDao
     abstract fun recordReconciliationBatchDao(): RecordReconciliationBatchDao
+    abstract fun platformV2Dao(): PlatformV2Dao
 }

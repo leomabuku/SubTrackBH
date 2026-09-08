@@ -15,6 +15,9 @@ import com.leo.subtrackbh.core.data.local.entity.ReminderLogEntity
 import com.leo.subtrackbh.core.data.local.entity.ReminderStatus
 import com.leo.subtrackbh.core.data.local.entity.SubscriberEntity
 import com.leo.subtrackbh.core.data.local.entity.SubscriberStatus
+import com.leo.subtrackbh.core.data.local.entity.SubscriptionWindowEntity
+import com.leo.subtrackbh.core.data.local.entity.SubscriberLifecycleStatus
+import com.leo.subtrackbh.core.data.local.entity.ServiceAccessStatus
 import com.leo.subtrackbh.core.data.repository.AppNotificationRepository
 import com.leo.subtrackbh.core.data.repository.PaymentRepository
 import com.leo.subtrackbh.core.data.repository.PlanRepository
@@ -22,6 +25,11 @@ import com.leo.subtrackbh.core.data.repository.ReminderRepository
 import com.leo.subtrackbh.core.data.repository.SettingsRepository
 import com.leo.subtrackbh.core.data.repository.SubscriberRepository
 import com.leo.subtrackbh.core.data.repository.TemplateRepository
+import com.leo.subtrackbh.core.data.repository.SubscriptionLedgerRepository
+import com.leo.subtrackbh.core.domain.subscriber.BillingStatus
+import com.leo.subtrackbh.core.domain.subscriber.SubscriberAccountState
+import com.leo.subtrackbh.core.domain.subscriber.SubscriberAccountStatePolicy
+import com.leo.subtrackbh.core.util.DayBoundaryTicker
 import com.leo.subtrackbh.domain.billing.BillingCalculator
 import com.leo.subtrackbh.domain.billing.BillingSummary
 import com.leo.subtrackbh.domain.billing.PaymentState
@@ -37,7 +45,8 @@ data class ReminderCandidate(
     val subscriber: SubscriberEntity,
     val planName: String,
     val template: MessageTemplateEntity?,
-    val summary: BillingSummary
+    val summary: BillingSummary,
+    val accountState: SubscriberAccountState
 )
 
 data class RemindersUiState(
@@ -54,7 +63,8 @@ private data class ReminderInputs(
     val payments: List<PaymentEntity>,
     val plans: List<PlanEntity>,
     val logs: List<ReminderLogEntity>,
-    val templates: List<MessageTemplateEntity>
+    val templates: List<MessageTemplateEntity>,
+    val windows: List<SubscriptionWindowEntity>
 )
 
 class RemindersViewModel(
@@ -63,6 +73,7 @@ class RemindersViewModel(
     planRepository: PlanRepository,
     private val reminderRepository: ReminderRepository,
     templateRepository: TemplateRepository,
+    ledgerRepository: SubscriptionLedgerRepository,
     private val settingsRepository: SettingsRepository,
     private val notificationRepository: AppNotificationRepository
 ) : ViewModel() {
@@ -72,47 +83,57 @@ class RemindersViewModel(
             paymentRepository.observeAllPayments(),
             planRepository.observeAllPlans(),
             reminderRepository.observeAllReminderLogs(),
-            templateRepository.observeTemplates()
+            combine(templateRepository.observeTemplates(), ledgerRepository.observeAllWindows()) { templates, windows -> templates to windows }
         ) { subscribers: List<SubscriberEntity>,
             payments: List<PaymentEntity>,
             plans: List<PlanEntity>,
             logs: List<ReminderLogEntity>,
-            templates: List<MessageTemplateEntity> ->
-            ReminderInputs(subscribers, payments, plans, logs, templates)
+            templateAndWindows: Pair<List<MessageTemplateEntity>, List<SubscriptionWindowEntity>> ->
+            ReminderInputs(subscribers, payments, plans, logs, templateAndWindows.first, templateAndWindows.second)
         }
 
     val uiState: StateFlow<RemindersUiState> =
-        combine<ReminderInputs, String?, RemindersUiState>(
+        combine(
             inputs,
-            settingsRepository.observeValue(Constants.WHATSAPP_GROUP_LINK_KEY)
-        ) { inputs: ReminderInputs, groupLink: String? ->
+            combine(
+                settingsRepository.observeValue(Constants.WHATSAPP_GROUP_LINK_KEY),
+                DayBoundaryTicker.flow(),
+                settingsRepository.observeValue(Constants.EXPIRING_SOON_DAYS_KEY)
+            ) { link, now, warning -> Triple(link, now, warning) }
+        ) { inputs: ReminderInputs, linkAndNow ->
+            val (groupLink, now, warning) = linkAndNow
+            val warningDays = warning?.toIntOrNull()?.coerceIn(0, 30) ?: 3
             val planById = inputs.plans.associateBy { it.id }
             val activePayments = inputs.payments.filterNot { it.isVoided }
             val paymentTemplate = inputs.templates.firstOrNull { it.key == "PAYMENT_REMINDER" } ?: inputs.templates.firstOrNull()
             val expiringTemplate = inputs.templates.firstOrNull { it.key == "SUBSCRIPTION_EXPIRING_SOON" } ?: paymentTemplate
             val disconnectedTemplate = inputs.templates.firstOrNull { it.key == "DISCONNECTED_NOTICE" } ?: paymentTemplate
-            val all = inputs.subscribers.map { subscriber ->
+            val all = inputs.subscribers.filter { it.lifecycleStatus == SubscriberLifecycleStatus.CURRENT && !it.isBillingLocked }.map { subscriber ->
                 val plan = planById[subscriber.planId]
+                val subscriberWindows = inputs.windows.filter { it.subscriberId == subscriber.id }
                 val summary = BillingCalculator.calculateSubscriberAccount(
                     subscriber = subscriber,
                     plan = plan,
-                    payments = activePayments.filter { it.subscriberId == subscriber.id }
+                    payments = activePayments.filter { it.subscriberId == subscriber.id },
+                    windows = subscriberWindows,
+                    nowMillis = now
                 )
                 ReminderCandidate(
                     subscriber = subscriber,
                     planName = plan?.name ?: "No plan",
                     template = paymentTemplate,
-                    summary = summary
+                    summary = summary,
+                    accountState = SubscriberAccountStatePolicy.resolve(subscriber, subscriberWindows, now, warningDays)
                 )
             }
             RemindersUiState(
-                overdue = all.filter { it.summary.paymentState == PaymentState.OVERDUE }
+                overdue = all.filter { it.accountState.billingStatus == BillingStatus.OVERDUE || it.accountState.hasOverdueBalanceDuringCoverage }
                     .sortedByDescending { it.summary.amountOwed },
-                endingSoon = all.filter { DateUtils.daysUntil(it.summary.nextDueDateMillis) in 0L..7L }
+                endingSoon = all.filter { it.accountState.billingStatus in setOf(BillingStatus.EXPIRING_SOON, BillingStatus.UPCOMING) }
                     .map { it.copy(template = expiringTemplate) },
-                expired = all.filter { DateUtils.daysUntil(it.summary.nextDueDateMillis) < 0L }
+                expired = all.filter { it.accountState.billingStatus == BillingStatus.EXPIRED }
                     .sortedBy { DateUtils.daysUntil(it.summary.nextDueDateMillis) },
-                disconnected = all.filter { it.subscriber.status == SubscriberStatus.DISCONNECTED }
+                disconnected = all.filter { it.accountState.accessStatus in setOf(ServiceAccessStatus.BLOCKED, ServiceAccessStatus.BLOCK_PENDING, ServiceAccessStatus.RESTORE_PENDING) }
                     .map { it.copy(template = disconnectedTemplate) },
                 logs = inputs.logs,
                 groupLink = groupLink.orEmpty()
@@ -156,6 +177,7 @@ class RemindersViewModel(
         private val planRepository: PlanRepository,
         private val reminderRepository: ReminderRepository,
         private val templateRepository: TemplateRepository,
+        private val ledgerRepository: SubscriptionLedgerRepository,
         private val settingsRepository: SettingsRepository,
         private val notificationRepository: AppNotificationRepository
     ) : ViewModelProvider.Factory {
@@ -167,6 +189,7 @@ class RemindersViewModel(
                 planRepository,
                 reminderRepository,
                 templateRepository,
+                ledgerRepository,
                 settingsRepository,
                 notificationRepository
             ) as T

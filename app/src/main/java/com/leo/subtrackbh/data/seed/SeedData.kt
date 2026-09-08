@@ -279,6 +279,12 @@ object SeedData {
             "ADMIN_BROADCAST" to ("Admin Message" to "SubTrack BH: {messageBody}"),
             "RECEIPT_MESSAGE" to ("Payment Receipt" to "SubTrack BH: Receipt for {plan}. Amount: ZMW {amountPaid}. Remaining balance: ZMW {amountOwed}. Period: {periodStart} - {periodEnd}."),
             "INVOICE_MESSAGE" to ("Subscription Invoice" to "SubTrack BH: Invoice for {plan}. Expected: ZMW {amountExpected}. Balance: ZMW {amountOwed}. Due date: {nextDueDate}."),
+            "INVOICE_ISSUED" to ("Invoice Issued" to "Dear {subscriberName}, an invoice has been issued for your {planName} service. Amount billed: ZMW {amountDue}. Cash applied: ZMW {amountPaid}. Balance outstanding: ZMW {balance}. Due date: {dueDate}."),
+            "OVERDUE_BALANCE" to ("Overdue Balance" to "Dear {subscriberName}, your account has a past-due balance outstanding of ZMW {balance}. Please arrange payment or contact support to discuss the account."),
+            "SERVICE_BLOCK_WARNING" to ("Service Block Warning" to "Dear {subscriberName}, your service may be blocked because the balance outstanding is ZMW {balance}. Please make payment or contact support before {dueDate}."),
+            "SERVICE_RESTORED" to ("Service Restored" to "Dear {subscriberName}, internet access for {room} has been restored. Your current billing and payment status is shown in the SubTrack BH subscriber app."),
+            "TERMINATION_FINAL_STATEMENT" to ("Termination and Final Statement" to "Dear {subscriberName}, service for {room} ended on {terminationDate}. Your final statement records amount billed, payment received, cash applied, credits, and any balance outstanding. Historical receipts remain available."),
+            "GENERAL_NOTICE" to ("General Notice" to "Dear {subscriberName}, {messageBody}"),
             "FEEDBACK_NO_INTERNET" to ("Service Report" to "Admin: {name} (Room {room}) reports no internet access."),
             "FEEDBACK_PAYMENT" to ("Payment Notification" to "Admin: {name} (Room {room}) wishes to make a payment."),
             "FEEDBACK_CONTACT_ADMIN" to ("Contact Request" to "Admin: {name} (Room {room}) has requested a call/contact."),
@@ -286,13 +292,36 @@ object SeedData {
             "INVOICE_PDF_DETAILS" to ("Invoice PDF" to "INVOICE\n{businessName}\n\nSubscriber: {name}\nRoom: {room}\nPlan: {plan}\nPeriod: {period}\nDue Date: {nextDueDate}\nExpected: ZMW {amountExpected}\nPaid: ZMW {amountPaid}\nBalance Owed: ZMW {amountOwed}")
         )
         templates.forEach { (key, titleAndBody) ->
-            if (templateDao.getByKey(key) == null) {
+            val existing = templateDao.getByKey(key)
+            val category = when {
+                key.contains("PAYMENT") || key.contains("RECEIPT") -> TemplateCategory.PAYMENT
+                key.contains("INVOICE") || key.contains("BALANCE") -> TemplateCategory.BILLING
+                key.contains("SUBSCRIPTION") || key.contains("PERIOD") -> TemplateCategory.ACCOUNT
+                key.contains("BLOCK") || key.contains("DISCONNECT") || key.contains("SERVICE") -> TemplateCategory.SERVICE
+                key.contains("TERMINATION") -> TemplateCategory.ACCOUNT
+                key.contains("FEEDBACK") -> TemplateCategory.SUPPORT
+                else -> TemplateCategory.GENERAL
+            }
+            if (existing == null) {
                 templateDao.insert(
                     MessageTemplateEntity(
                         key = key,
                         title = titleAndBody.first,
                         body = titleAndBody.second,
-                        isDefault = true
+                        isDefault = true,
+                        category = category,
+                        templateVersion = 2
+                    )
+                )
+            } else if (!existing.isUserModified && existing.templateVersion < 2) {
+                templateDao.update(
+                    existing.copy(
+                        title = titleAndBody.first,
+                        body = titleAndBody.second,
+                        category = category,
+                        templateVersion = 2,
+                        syncStatus = SyncState.PENDING_SYNC,
+                        updatedAt = System.currentTimeMillis()
                     )
                 )
             }

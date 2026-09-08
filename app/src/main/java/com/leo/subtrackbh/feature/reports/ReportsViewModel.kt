@@ -12,6 +12,9 @@ import com.leo.subtrackbh.domain.billing.BillingCalculator
 import com.leo.subtrackbh.domain.billing.PaymentState
 import com.leo.subtrackbh.domain.billing.SubscriptionLedger
 import com.leo.subtrackbh.domain.model.ReportSummary
+import com.leo.subtrackbh.core.domain.subscriber.BillingStatus
+import com.leo.subtrackbh.core.domain.subscriber.SubscriberAccountStatePolicy
+import com.leo.subtrackbh.core.data.local.entity.ServiceAccessStatus
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -31,16 +34,22 @@ class ReportsViewModel(
             val activePayments = payments.filterNot { it.isVoided }
             val activeExpenses = expenses.filterNot { it.isVoided }
             val planById = plans.associateBy { it.id }
-            val summaries = subscribers.map { subscriber ->
+            val currentSubscribers = subscribers.filter { it.deletedAt == null && !it.isBillingLocked }
+            val summaries = currentSubscribers.map { subscriber ->
                 val plan = planById[subscriber.planId]
+                val subscriberWindows = windows.filter { it.subscriberId == subscriber.id && !it.isVoided && it.deletedAt == null }
                 subscriber to BillingCalculator.calculateSubscriberAccount(
                     subscriber = subscriber,
                     plan = plan,
-                    payments = activePayments.filter { it.subscriberId == subscriber.id }
+                    payments = activePayments.filter { it.subscriberId == subscriber.id },
+                    windows = subscriberWindows
                 )
             }
             val billing = summaries.map { it.second }
-            val currentWindows = windows.map { SubscriptionLedger.withCalculatedStatuses(it) }
+            val accountStates = currentSubscribers.associateWith { subscriber ->
+                SubscriberAccountStatePolicy.resolve(subscriber, windows.filter { it.subscriberId == subscriber.id })
+            }
+            val currentWindows = windows.filter { !it.isVoided && it.deletedAt == null }.map { SubscriptionLedger.withCalculatedStatuses(it) }
             ReportSummary(
                 revenue = activePayments.sumOf { it.amount },
                 expenses = activeExpenses.sumOf { it.amount },
@@ -49,9 +58,9 @@ class ReportsViewModel(
                 paidAccounts = billing.count { it.paymentState == PaymentState.PAID },
                 unpaidAccounts = billing.count { it.paymentState == PaymentState.UNPAID },
                 partialAccounts = billing.count { it.paymentState == PaymentState.PARTIAL },
-                overdueAccounts = billing.count { it.paymentState == PaymentState.OVERDUE },
-                expiringSoonAccounts = billing.count { DateUtils.daysUntil(it.nextDueDateMillis) in 0L..7L },
-                disconnectedAccounts = subscribers.count { it.status == SubscriberStatus.DISCONNECTED },
+                overdueAccounts = accountStates.values.count { it.billingStatus == BillingStatus.OVERDUE || it.hasOverdueBalanceDuringCoverage },
+                expiringSoonAccounts = accountStates.values.count { it.billingStatus == BillingStatus.EXPIRING_SOON },
+                disconnectedAccounts = accountStates.values.count { it.accessStatus == ServiceAccessStatus.BLOCKED },
                 discountsGranted = activePayments.sumOf { it.discountAmount },
                 revenueByMethod = activePayments.groupBy { it.method.name }.mapValues { entry -> entry.value.sumOf { it.amount } },
                 expensesByCategory = activeExpenses.groupBy { expense -> expense.customCategory.ifBlank { expense.category.name } }

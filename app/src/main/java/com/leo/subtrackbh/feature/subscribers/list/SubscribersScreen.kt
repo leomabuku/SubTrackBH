@@ -47,6 +47,10 @@ import com.leo.subtrackbh.core.data.local.entity.SubscriberStatus
 import com.leo.subtrackbh.domain.billing.BillingCalculator
 import com.leo.subtrackbh.domain.billing.BillingSummary
 import com.leo.subtrackbh.domain.billing.PaymentState
+import com.leo.subtrackbh.core.domain.subscriber.SubscriberAccountState
+import com.leo.subtrackbh.core.ui.components.AccountStatusBadges
+import com.leo.subtrackbh.core.data.local.entity.SubscriberLifecycleStatus
+import com.leo.subtrackbh.core.ui.components.AccountStatusBadges
 
 @Composable
 fun SubscribersScreen(
@@ -163,7 +167,9 @@ private fun SubscriberCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                StatusBadge(subscriber.status)
+                if (row.accountState.lifecycleStatus == SubscriberLifecycleStatus.TERMINATED) {
+                    AccountBadge("TERMINATED", Color(0xFFE5E7EB), Color(0xFF4B5563))
+                }
             }
 
             Row(
@@ -171,8 +177,8 @@ private fun SubscriberCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
             ) {
+                AccountStatusBadges(row.accountState)
                 row.billingSummary?.let { summary ->
-                    PaymentBadge(summary.paymentState)
                     Text(
                         text = "Owed: ${CurrencyUtils.format(summary.amountOwed)}",
                         style = MaterialTheme.typography.labelLarge,
@@ -202,6 +208,18 @@ private fun SubscriberCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CanonicalBadges(state: SubscriberAccountState) {
+    AccountStatusBadges(state)
+}
+
+@Composable
+private fun AccountBadge(label: String, container: Color, content: Color) {
+    Card(colors = CardDefaults.cardColors(containerColor = container, contentColor = content), shape = RoundedCornerShape(8.dp)) {
+        Text(label, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
     }
 }
 
