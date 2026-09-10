@@ -33,6 +33,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
+import com.leo.subtrackbh.data.sync.subTrackFirestore
 import com.leo.subtrackbh.auth.GoogleCredentialClient
 import com.leo.subtrackbh.messaging.AdminDeviceRegistrar
 import com.leo.subtrackbh.security.pin.PinManager
@@ -100,7 +101,7 @@ class SettingsViewModel(
     private val administrationService: SubscriberAdministrationService,
     private val database: AppDatabase,
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
+    private val firestore: FirebaseFirestore = subTrackFirestore(),
     private val firestoreBackupRepository: FirestoreBackupRepository = FirestoreBackupRepository()
 ) : ViewModel() {
     private val form = MutableStateFlow(SettingsUiState())

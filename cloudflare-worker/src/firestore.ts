@@ -37,13 +37,15 @@ export class FirestoreError extends Error {
 
 export class FirestoreClient {
   private readonly root: string;
+  private readonly databaseName: string;
 
   constructor(private readonly env: Env) {
-    this.root = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)`;
+    this.databaseName = env.FIRESTORE_DATABASE_ID?.trim() || "(default)";
+    this.root = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(this.databaseName)}`;
   }
 
   name(...segments: string[]): string {
-    return `projects/${this.env.FIREBASE_PROJECT_ID}/databases/(default)/documents/${segments.map(encodeURIComponent).join("/")}`;
+    return `projects/${this.env.FIREBASE_PROJECT_ID}/databases/${this.databaseName}/documents/${segments.map(encodeURIComponent).join("/")}`;
   }
 
   async get(...segments: string[]): Promise<FirestoreSnapshot> {

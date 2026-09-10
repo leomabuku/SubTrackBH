@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { onAuthStateChanged, sendEmailVerification, signOut, type User } from "firebase/auth";
-import { api, businessId, isRecord, publicApi } from "./api";
+import { api, businessId, isRecord, platformConfigured, publicApi } from "./api";
 import { AuthPanel } from "./AuthPanel";
 import { auth, firebaseConfigured } from "./firebase";
 
@@ -13,12 +13,20 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null); const [ready, setReady] = useState(false); const [session, setSession] = useState<Session|null>(null); const [config,setConfig]=useState<Config|null>(null); const [error,setError]=useState("");
   useEffect(()=> auth ? onAuthStateChanged(auth,(next)=>{setUser(next);setReady(true)}) : setReady(true),[]);
   useEffect(()=>{ publicApi<Config>("/v2/config").then(setConfig).catch((e:Error)=>setError(e.message)); },[]);
-  useEffect(()=>{ if(!user)return setSession(null); api<Session>(user,`/v2/me?businessId=${encodeURIComponent(businessId)}`).then(setSession).catch((e:Error)=>setError(e.message)); },[user]);
-  if(!firebaseConfigured) return <ConfigRequired/>; if(!ready) return <Centered text="Loading secure session…"/>; if(!user) return <AuthPanel/>;
+  const loadSession=async()=>{if(!user)return;try{const value=await api<Session>(user,`/v2/me?businessId=${encodeURIComponent(businessId)}`);setSession(value);setError("")}catch(e){setError(e instanceof Error?e.message:"Could not load account")}};
+  useEffect(()=>{ if(!user)return setSession(null); void loadSession(); },[user]);
+  if(!firebaseConfigured||!platformConfigured) return <ConfigRequired/>; if(!ready) return <Centered text="Loading secure session…"/>; if(!user) return <AuthPanel/>;
   if(!user.emailVerified) return <Centered text="Verify your email before continuing." action={<button className="primary" onClick={()=>sendEmailVerification(user)}>Resend verification</button>}/>;
   if(!session) return <Centered text={error || "Loading your SubTrack account…"}/>;
+  if(session.account.requiresRegistration===true) return <RegistrationPanel user={user} onComplete={loadSession}/>;
   const admin=session.principal.roles.some((r)=>["OWNER","ADMIN","ACCOUNTANT","SUPPORT_AGENT"].includes(r));
   return <Portal user={user} session={session} config={config} admin={admin}/>;
+}
+
+function RegistrationPanel({user,onComplete}:{user:User;onComplete:()=>void|Promise<unknown>}){
+  const [message,setMessage]=useState(""); const [busy,setBusy]=useState(false);
+  async function register(event:FormEvent<HTMLFormElement>){event.preventDefault();setBusy(true);setMessage("");const form=new FormData(event.currentTarget);try{await api(user,"/v2/accounts/register",{method:"POST",body:JSON.stringify({businessId,fullName:form.get("fullName"),phoneNumber:form.get("phoneNumber"),authProviders:user.providerData.map((item)=>item.providerId)})});await onComplete()}catch(error){setMessage(error instanceof Error?error.message:"Registration failed")}finally{setBusy(false)}}
+  return <main className="auth-shell"><section className="auth-hero"><span className="eyebrow">SUBTRACK BH 2.0</span><h1>Finish your secure profile.</h1><p>This identifies your account before an administrator links any subscriber billing data.</p></section><section className="auth-card"><div className="brand-mark">S</div><h2>Account details</h2><p className="muted">Signed in as {user.email}</p><form onSubmit={register}><label>Full name<input name="fullName" defaultValue={user.displayName||""} autoComplete="name" maxLength={120} required/></label><label>Phone number<input name="phoneNumber" type="tel" autoComplete="tel" maxLength={24} required/></label><button className="primary" disabled={busy}>{busy?"Saving…":"Complete registration"}</button></form>{message&&<p className="notice" role="status">{message}</p>}</section></main>
 }
 
 function Portal({user,session,config,admin}:{user:User;session:Session;config:Config|null;admin:boolean}){

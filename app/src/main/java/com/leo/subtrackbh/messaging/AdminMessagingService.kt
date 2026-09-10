@@ -9,6 +9,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.leo.subtrackbh.auth.GoogleCredentialClient
+import com.leo.subtrackbh.data.sync.subTrackFirestore
 import com.leo.subtrackbh.util.NotificationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,7 @@ object AdminDeviceRegistrar {
     suspend fun register(token: String) {
         val user = FirebaseAuth.getInstance().currentUser ?: return
         if (user.isAnonymous || !user.isEmailVerified) return
-        val firestore = FirebaseFirestore.getInstance()
+        val firestore = subTrackFirestore()
         val tokenResult = user.getIdToken(false).await()
         val businessId = (tokenResult.claims["businessId"] as? String)?.takeIf(String::isNotBlank) ?: user.uid
         val claimedRoles = when (val roles = tokenResult.claims["roles"]) {

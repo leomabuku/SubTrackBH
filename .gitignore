@@ -13,6 +13,7 @@ captures/
 **/dist/
 **/.wrangler/
 **/.cache/
+.firebase/
 *.tsbuildinfo
 web-app/vite.config.js
 web-app/vite.config.d.ts

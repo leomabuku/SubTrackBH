@@ -1,10 +1,12 @@
 import type { User } from "firebase/auth";
 
-export const businessId = import.meta.env.VITE_SUBTRACK_BUSINESS_ID || "subtrackbh";
+export const businessId = String(import.meta.env.VITE_SUBTRACK_BUSINESS_ID || "").trim();
 const baseUrl = String(import.meta.env.VITE_SUBTRACK_API_BASE_URL || "").replace(/\/$/, "");
+export const platformConfigured = Boolean(baseUrl && businessId);
 
 export async function api<T>(user: User, path: string, init: RequestInit = {}): Promise<T> {
   if (!baseUrl) throw new Error("VITE_SUBTRACK_API_BASE_URL is not configured");
+  if (!businessId) throw new Error("VITE_SUBTRACK_BUSINESS_ID is not configured");
   const token = await user.getIdToken();
   const response = await fetch(`${baseUrl}${path}`, {
     ...init,

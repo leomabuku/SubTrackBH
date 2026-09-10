@@ -4,7 +4,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
 
 class FirestoreBackupRepository(
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
+    private val firestore: FirebaseFirestore = subTrackFirestore()
 ) {
     suspend fun uploadLatestBackup(ownerId: String, backupJson: String): String {
         val now = System.currentTimeMillis()

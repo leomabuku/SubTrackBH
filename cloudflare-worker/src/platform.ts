@@ -15,6 +15,7 @@ export interface PlatformConfiguration {
   appleAuth: "REAL" | "CONFIG_REQUIRED";
   gracePeriodDays: number;
   partialPaymentPolicy: "FULL_RENEWAL_REQUIRED_FOR_AUTO_ACTIVATION" | "ADMIN_OVERRIDE_ALLOWED";
+  automaticAccessPolicyEnabled: boolean;
 }
 
 export class PlatformService {
@@ -29,6 +30,7 @@ export class PlatformService {
       appleAuth: String(this.env.APPLE_AUTH_ENABLED) === "true" ? "REAL" : "CONFIG_REQUIRED",
       gracePeriodDays: integer(this.env.DEFAULT_GRACE_PERIOD_DAYS, 7, 0, 30),
       partialPaymentPolicy: "FULL_RENEWAL_REQUIRED_FOR_AUTO_ACTIVATION",
+      automaticAccessPolicyEnabled: this.liveRouterAccessEnabled(),
     };
   }
 
@@ -71,7 +73,7 @@ export class PlatformService {
     const [subscribers, payments, invoices, conversations, devices, commands, periods] = await Promise.all([
       this.db.list(["businesses", businessId, "subscribers"], 1000), this.db.list(["businesses", businessId, "payments"], 1000),
       this.db.list(["businesses", businessId, "invoices"], 1000), this.db.list(["businesses", businessId, "conversations"], 500),
-      this.db.list(["businesses", businessId, "accountDevices"], 1000), this.db.list(["businesses", businessId, "routerCommands"], 500),
+      this.db.list(["businesses", businessId, "accountDevices"], 1000), this.db.list([this.routerRoot(), businessId, "routerCommands"], 500),
       this.db.list(["businesses", businessId, "operatingPeriods"], 100),
     ]);
     const currentSubscribers = subscribers.filter((item) => item.data.lifecycleStatus !== "TERMINATED" && item.data.deletedAt == null);
@@ -106,7 +108,8 @@ export class PlatformService {
     const definition = allowed[resource];
     if (!definition) throw new ValidationError("Unknown admin resource");
     requireRole(principal, ...definition.roles);
-    return (await this.db.list(["businesses", businessId, definition.collection], 1000))
+    const root = resource === "routerCommands" ? this.routerRoot() : "businesses";
+    return (await this.db.list([root, businessId, definition.collection], 1000))
       .map((item) => ({ id: documentId(item), ...item.data }));
   }
 
@@ -299,8 +302,8 @@ export class PlatformService {
 
   async routerState(businessId: string, principal: Principal): Promise<Record<string, unknown>> {
     requireRole(principal, "OWNER", "ADMIN", "SUPPORT_AGENT");
-    const state = await this.db.get("businesses", businessId, "routerSimulator", "state");
-    return state.exists ? state.data : defaultRouterState(this.configuration().routerMode);
+    const state = await this.db.get(this.routerRoot(), businessId, "routerSimulator", "state");
+    return { ...(state.exists ? state.data : defaultRouterState(this.configuration().routerMode)), dataScope: this.routerDataScope() };
   }
 
   async configureRouterSimulator(businessId: string, principal: Principal, input: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -309,8 +312,9 @@ export class PlatformService {
     const next = {
       mode: "MOCK", online: input.online !== false, failNextCommand: input.failNextCommand === true,
       timeoutNextCommand: input.timeoutNextCommand === true, updatedAt: Date.now(), updatedBy: principal.uid,
+      dataScope: "SANDBOX",
     };
-    await this.db.set(["businesses", businessId, "routerSimulator", "state"], next);
+    await this.db.set([this.routerRoot(), businessId, "routerSimulator", "state"], next);
     return next;
   }
 
@@ -318,37 +322,49 @@ export class PlatformService {
     requireRole(principal, "OWNER", "ADMIN", "SUPPORT_AGENT");
     const mode = this.configuration().routerMode;
     if (mode === "REAL") throw new ValidationError("A certified real router adapter is not installed in this build");
+    const root = this.routerRoot();
     const state = await this.routerState(businessId, principal);
     const now = Date.now();
     const commandId = `router_${crypto.randomUUID()}`;
     const status = mode === "CONFIG_REQUIRED" ? "FAILED" : state.online !== true ? "FAILED" : state.timeoutNextCommand === true ? "TIMED_OUT" : state.failNextCommand === true ? "FAILED" : "SUCCEEDED";
     const command = {
       id: commandId, subscriberRemoteId, action, status, mode, simulated: mode === "MOCK",
+      dataScope: this.routerDataScope(),
       reason: requiredReason(reason), failureReason: mode === "CONFIG_REQUIRED" ? "Router adapter configuration is required" : status === "FAILED" ? "Simulated router failure/offline state" : status === "TIMED_OUT" ? "Simulated timeout" : null,
       requestedBy: principal.uid, requestedAt: now, completedAt: now,
     };
     const serviceState: ServicePolicyState = status === "SUCCEEDED" ? (action === "BLOCK" ? "BLOCKED" : "ACTIVE") : (action === "BLOCK" ? "BLOCK_PENDING" : "RESTORE_PENDING");
+    const accessStatus = serviceState === "BLOCKED" || serviceState === "RESTORE_PENDING" ? "BLOCKED" : "CONNECTED";
     await this.db.commit([
-      this.db.write(this.db.name("businesses", businessId, "routerCommands", commandId), command, { exists: false }),
-      this.db.write(this.db.name("businesses", businessId, "subscribers", subscriberRemoteId), { servicePolicyState: serviceState, accessStatus: serviceState === "BLOCKED" ? "BLOCKED" : "CONNECTED", accessReason: reason, accessChangedAtMillis: now, updatedAt: now }, { mask: ["servicePolicyState", "accessStatus", "accessReason", "accessChangedAtMillis", "updatedAt"] }),
+      this.db.write(this.db.name(root, businessId, "routerCommands", commandId), command, { exists: false }),
+      this.db.write(this.db.name(...this.routerSubscriberPath(businessId, subscriberRemoteId)), { servicePolicyState: serviceState, accessStatus, accessReason: reason, accessChangedAtMillis: now, updatedAt: now }, { mask: ["servicePolicyState", "accessStatus", "accessReason", "accessChangedAtMillis", "updatedAt"] }),
     ]);
     if (state.failNextCommand === true || state.timeoutNextCommand === true) {
-      await this.db.update(["businesses", businessId, "routerSimulator", "state"], { failNextCommand: false, timeoutNextCommand: false, updatedAt: now });
+      await this.db.update([root, businessId, "routerSimulator", "state"], { failNextCommand: false, timeoutNextCommand: false, updatedAt: now });
     }
-    await this.audit(businessId, principal, `SERVICE_${action}`, "Subscriber", subscriberRemoteId, reason, {}, { servicePolicyState: serviceState, routerCommandId: commandId });
-    return command;
+    await this.audit(businessId, principal, `SERVICE_${action}`, "Subscriber", subscriberRemoteId, reason, {}, { servicePolicyState: serviceState, routerCommandId: commandId, dataScope: this.routerDataScope() }, root);
+    return { ...command, servicePolicyState: serviceState, accessStatus };
   }
 
   async evaluateGracePolicy(businessId: string, principal: Principal): Promise<Record<string, unknown>> {
     requireRole(principal, "OWNER", "ADMIN");
     const subscribers = await this.db.list(["businesses", businessId, "subscribers"], 1000);
+    const simulated = !this.liveRouterAccessEnabled();
+    const shadowStates = simulated
+      ? await this.db.list([this.routerRoot(), businessId, "routerSubscriberStates"], 1000)
+      : [];
+    const shadowById = new Map(shadowStates.map((item) => [documentId(item), item]));
     const now = Date.now();
     const graceDays = this.configuration().gracePeriodDays;
     let active = 0; let grace = 0; let pendingBlock = 0;
     for (const subscriber of subscribers) {
       const subscriberId = documentId(subscriber);
+      const shadow = shadowById.get(subscriberId);
+      const servicePolicyState = shadow?.data.servicePolicyState ?? subscriber.data.servicePolicyState;
+      const targetPath = this.routerSubscriberPath(businessId, subscriberId);
+      const targetUpdateTime = simulated ? shadow?.updateTime : subscriber.updateTime;
       if (subscriber.data.lifecycleStatus === "TERMINATED") {
-        if (subscriber.data.servicePolicyState !== "BLOCKED") {
+        if (servicePolicyState !== "BLOCKED") {
           await this.issueRouterCommand(businessId, principal, subscriberId, "BLOCK", "Automatic block for terminated subscriber");
           pendingBlock++;
         }
@@ -356,10 +372,10 @@ export class PlatformService {
       }
       const due = number(subscriber.data.nextDueDateMillis);
       if (!due || due >= now) {
-        if (subscriber.data.servicePolicyState === "RESTORE_PENDING") {
+        if (servicePolicyState === "RESTORE_PENDING") {
           await this.issueRouterCommand(businessId, principal, subscriberId, "RESTORE", "Automatic restore after qualifying payment");
-        } else if (subscriber.data.servicePolicyState === "GRACE_PERIOD") {
-          await this.db.update(pathSegments(subscriber.name), { servicePolicyState: "ACTIVE", graceEndsAtMillis: null, updatedAt: now }, subscriber.updateTime);
+        } else if (servicePolicyState === "GRACE_PERIOD") {
+          await this.db.update(targetPath, { servicePolicyState: "ACTIVE", graceEndsAtMillis: null, updatedAt: now }, targetUpdateTime);
         }
         active++;
         continue;
@@ -367,14 +383,30 @@ export class PlatformService {
       const graceEndsAt = due + graceDays * 86_400_000;
       if (now <= graceEndsAt) {
         grace++;
-        await this.db.update(pathSegments(subscriber.name), { servicePolicyState: "GRACE_PERIOD", graceEndsAtMillis: graceEndsAt, updatedAt: now }, subscriber.updateTime);
-      } else if (subscriber.data.servicePolicyState !== "BLOCKED") {
+        await this.db.update(targetPath, { servicePolicyState: "GRACE_PERIOD", graceEndsAtMillis: graceEndsAt, updatedAt: now }, targetUpdateTime);
+      } else if (servicePolicyState !== "BLOCKED") {
         pendingBlock++;
         await this.issueRouterCommand(businessId, principal, subscriberId, "BLOCK", "Automatic block after the configured grace period");
       }
     }
-    console.log(JSON.stringify({ event: "grace_policy_evaluated", businessId, active, grace, pendingBlock }));
-    return { evaluatedAt: now, active, grace, pendingBlock, gracePeriodDays: graceDays };
+    console.log(JSON.stringify({ event: "grace_policy_evaluated", businessId, active, grace, pendingBlock, simulated }));
+    return { evaluatedAt: now, active, grace, pendingBlock, gracePeriodDays: graceDays, simulated, dataScope: this.routerDataScope() };
+  }
+
+  private liveRouterAccessEnabled(): boolean {
+    return this.env.SUBTRACK_ENVIRONMENT === "PRODUCTION" && normalizeRouterMode(this.env.ROUTER_MODE) === "REAL";
+  }
+
+  private routerRoot(): "businesses" | "sandboxBusinesses" {
+    return this.liveRouterAccessEnabled() ? "businesses" : "sandboxBusinesses";
+  }
+
+  private routerDataScope(): "LIVE" | "SANDBOX" {
+    return this.liveRouterAccessEnabled() ? "LIVE" : "SANDBOX";
+  }
+
+  private routerSubscriberPath(businessId: string, subscriberRemoteId: string): string[] {
+    return [this.routerRoot(), businessId, this.liveRouterAccessEnabled() ? "subscribers" : "routerSubscriberStates", subscriberRemoteId];
   }
 
   private async authorizeConversation(businessId: string, principal: Principal, conversationId: string): Promise<FirestoreSnapshot> {
@@ -384,9 +416,9 @@ export class PlatformService {
     return conversation;
   }
 
-  private async audit(businessId: string, principal: Principal, operation: string, recordType: string, recordId: string, reason: string, oldState: Record<string, unknown>, newState: Record<string, unknown>): Promise<void> {
+  private async audit(businessId: string, principal: Principal, operation: string, recordType: string, recordId: string, reason: string, oldState: Record<string, unknown>, newState: Record<string, unknown>, root: "businesses" | "sandboxBusinesses" = "businesses"): Promise<void> {
     const id = `audit_${crypto.randomUUID()}`;
-    await this.db.create(["businesses", businessId, "platformAudit", id], {
+    await this.db.create([root, businessId, "platformAudit", id], {
       id, actor: principal.uid, role: principal.roles[0] ?? "SUBSCRIBER", timestamp: Date.now(), recordType, recordId,
       operation, reason, oldState: sanitized(oldState), newState: sanitized(newState), source: "CLOUD_API", deviceSession: null,
     });
@@ -422,5 +454,4 @@ function normalizeEnvironment(value: unknown): PlatformConfiguration["environmen
 function normalizeProviderMode(value: unknown): PlatformConfiguration["paymentMode"] { return value === "REAL" || value === "CONFIG_REQUIRED" ? value : "MOCK"; }
 function normalizeRouterMode(value: unknown): RouterMode { return value === "REAL" || value === "CONFIG_REQUIRED" ? value : "MOCK"; }
 function documentId(snapshot: FirestoreSnapshot): string { return decodeURIComponent(snapshot.name.split("/").at(-1) ?? ""); }
-function pathSegments(name: string): string[] { const marker = "/documents/"; const index = name.indexOf(marker); return (index >= 0 ? name.slice(index + marker.length) : name).split("/").map(decodeURIComponent); }
 async function digest(value: string): Promise<string> { const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)); return [...new Uint8Array(bytes)].map((item) => item.toString(16).padStart(2, "0")).join(""); }

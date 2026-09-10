@@ -1,10 +1,10 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    match /businesses/{businessId}/conversations/{conversationId}/{fileName} {
-      allow read: if request.auth != null && request.auth.token.email_verified == true;
-      allow write: if false; // uploads require a short-lived server-authorized flow
+    // Files are delivered by short-lived, server-authorized URLs. Direct bucket
+    // access remains closed so a verified user cannot enumerate another account.
+    match /{allPaths=**} {
+      allow read, write: if false;
     }
-    match /{allPaths=**} { allow read, write: if false; }
   }
 }

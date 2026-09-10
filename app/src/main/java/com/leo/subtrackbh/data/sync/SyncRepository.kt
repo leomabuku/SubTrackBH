@@ -38,7 +38,7 @@ data class SyncResult(
 
 class SyncRepository(
     private val database: AppDatabase,
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
+    private val firestore: FirebaseFirestore = subTrackFirestore(),
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) {
     suspend fun syncNow(): SyncResult = withContext(Dispatchers.IO) {

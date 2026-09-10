@@ -15,7 +15,7 @@ import java.util.UUID
 class SubscriberCloudRepository(
     private val context: Context,
     private val database: SubscriberDatabase,
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
+    private val firestore: FirebaseFirestore = subTrackFirestore(),
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) {
     suspend fun refreshForSignedInUser(): Long {

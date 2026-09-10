@@ -413,6 +413,10 @@ const worker: ExportedHandler<Env> = {
   async scheduled(_controller, env, executionContext) {
     const firestore = new FirestoreClient(env);
     const platform = new PlatformService(firestore, env);
+    if (!platform.configuration().automaticAccessPolicyEnabled) {
+      console.log(JSON.stringify({ event: "scheduled_access_policy_skipped", reason: "LIVE_ROUTER_NOT_ENABLED" }));
+      return;
+    }
     const businesses = await firestore.list(["businesses"], 500);
     const systemPrincipal: Principal = {
       uid: "SYSTEM_SCHEDULER",
