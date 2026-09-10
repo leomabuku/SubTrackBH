@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { onAuthStateChanged, sendEmailVerification, signOut, type User } from "firebase/auth";
+import { onAuthStateChanged, reload as reloadUser, sendEmailVerification, signOut, type User } from "firebase/auth";
 import { api, businessId, isRecord, platformConfigured, publicApi } from "./api";
 import { AuthPanel } from "./AuthPanel";
 import { auth, firebaseConfigured } from "./firebase";
@@ -16,8 +16,8 @@ export default function App() {
   const loadSession=async()=>{if(!user)return;try{const value=await api<Session>(user,`/v2/me?businessId=${encodeURIComponent(businessId)}`);setSession(value);setError("")}catch(e){setError(e instanceof Error?e.message:"Could not load account")}};
   useEffect(()=>{ if(!user)return setSession(null); void loadSession(); },[user]);
   if(!firebaseConfigured||!platformConfigured) return <ConfigRequired/>; if(!ready) return <Centered text="Loading secure session…"/>; if(!user) return <AuthPanel/>;
-  if(!user.emailVerified) return <Centered text="Verify your email before continuing." action={<button className="primary" onClick={()=>sendEmailVerification(user)}>Resend verification</button>}/>;
-  if(!session) return <Centered text={error || "Loading your SubTrack account…"}/>;
+  if(!user.emailVerified) return <Centered text="Verify your email before continuing." action={<div className="button-row centered-actions"><button className="primary" onClick={()=>sendEmailVerification(user)}>Resend verification</button><button onClick={async()=>{await reloadUser(user);window.location.reload()}}>I have verified</button><button onClick={()=>auth&&signOut(auth)}>Sign out</button></div>}/>;
+  if(!session) return <Centered text={error || "Loading your SubTrack account…"} action={error?<div className="button-row centered-actions"><button className="primary" onClick={()=>void loadSession()}>Retry</button><button onClick={()=>auth&&signOut(auth)}>Sign out</button></div>:undefined}/>;
   if(session.account.requiresRegistration===true) return <RegistrationPanel user={user} onComplete={loadSession}/>;
   const admin=session.principal.roles.some((r)=>["OWNER","ADMIN","ACCOUNTANT","SUPPORT_AGENT"].includes(r));
   return <Portal user={user} session={session} config={config} admin={admin}/>;
