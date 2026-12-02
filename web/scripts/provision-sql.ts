@@ -2,7 +2,8 @@
  * Emits the SQL needed to provision SubTrack BH tables on Supabase:
  *  1. an isolated `stb_app` role (RLS-safe: bypasses nothing, sees nothing else),
  *  2. every schema statement (idempotent),
- *  3. table privileges + RLS enabled (service role only).
+ *  3. table privileges, RLS enabled, and an `stb_app`-only RLS policy so the
+ *     app role can actually read and write while anon/API keys cannot.
  * Used by scripts/provision-supabase.ts (via the Supabase migration API) or
  * can be pasted into the Supabase SQL editor.
  */
@@ -40,10 +41,17 @@ export function buildProvisioningSql(appRolePassword: string): string {
   }
   parts.push(`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO stb_app;`);
 
-  parts.push(`-- RLS on with no policies: the table-owning postgres role (used by`);
-  parts.push(`-- migrations) bypasses RLS; anon/authenticated/service_role see nothing.`);
+  // RLS must stay enabled so anon/authenticated — and therefore the publishable
+  // and secret API keys — see nothing. But RLS is default-deny, so the app's own
+  // role needs an explicit policy: without one, `stb_app` reads zero rows and
+  // every INSERT is rejected, even though its table GRANTs are in place.
+  // The migration role (postgres) bypasses RLS and is unaffected.
   for (const t of APP_TABLES) {
     parts.push(`ALTER TABLE public.${t} ENABLE ROW LEVEL SECURITY;`);
+    parts.push(`DROP POLICY IF EXISTS stb_app_all ON public.${t};`);
+    parts.push(
+      `CREATE POLICY stb_app_all ON public.${t} FOR ALL TO stb_app USING (true) WITH CHECK (true);`
+    );
   }
 
   return parts.join("\n") + "\n";
