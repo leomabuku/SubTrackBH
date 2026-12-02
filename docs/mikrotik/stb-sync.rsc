@@ -17,7 +17,7 @@
 :global stbBaseUrl "https://subtrack-bh-web.vercel.app"
 :global stbToken "REPLACE_WITH_ROUTER_SYNC_TOKEN"
 
-/tool fetch url=($stbBaseUrl . "/api/router/sync.rsc?token=" . $stbToken) \
+/tool fetch url=($stbBaseUrl . "/api/router/script?token=" . $stbToken) \
           dst-path="stb-sync.rsc" mode=https
 
 :if ([:len [/file find name="stb-sync.rsc"]] > 0) do={

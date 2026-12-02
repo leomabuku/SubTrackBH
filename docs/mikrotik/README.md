@@ -27,7 +27,7 @@ set [find name=stb-sync] policy=read,write,test source={
 :global baseUrl "https://subtrack-bh-web.vercel.app"
 :global token "REPLACE_WITH_ROUTER_SYNC_TOKEN"
 
-/tool fetch url=("\$baseUrl/api/router/sync.rsc?token=" . \$token) \
+/tool fetch url=("\$baseUrl/api/router/script?token=" . \$token) \
           dst-path="stb-sync.rsc" mode=https keep-result=yes
 
 :if ([:len [/file find name=stb-sync.rsc]] > 0) do={
@@ -86,7 +86,18 @@ add name=stb-unlimited shared-users=3 \
 
 ## 5. What the server sends
 
-`GET /api/router/sync.rsc?token=…` returns something like:
+Three endpoints share one token gate (`ROUTER_SYNC_TOKEN`):
+
+| Endpoint | Returns | Use for |
+|---|---|---|
+| `GET /api/router/script?token=…` | A complete RouterOS script | **MikroTik** — `/tool fetch` + `/import` |
+| `GET /api/router/sync.rsc?token=…` | The same script | Alias, for routers already written against it |
+| `GET /api/router/sync?token=…` | A plain-text ENABLE/DISABLE list | A Pi bridge, or reading the list by hand |
+
+Prefer `/api/router/script` for new setups: a plain path is less likely to be
+rewritten by a CDN than one ending in `.rsc`.
+
+`GET /api/router/script?token=…` returns something like:
 
 ```rsc
 # SubTrack BH hotspot sync

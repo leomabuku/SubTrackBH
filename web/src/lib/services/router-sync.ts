@@ -1,4 +1,4 @@
-import type { DbClient } from "@/lib/db";
+import { getDb, type DbClient } from "@/lib/db";
 import { windowAccess, type AccessInfo, type AccessState } from "@/lib/billing";
 
 /**
@@ -165,4 +165,72 @@ export function renderHotspotDirective(roster: RouterRosterEntry[], generatedAt:
   lines.push("DISABLE");
   for (const r of roster) if (!r.enabled) lines.push(r.username);
   return lines.join("\n") + "\n";
+}
+/* ------------------------------------------------------------------ *
+ * Token-gated HTTP surface for the router
+ * ------------------------------------------------------------------ */
+
+/**
+ * Constant-time-ish compare; both sides are short operator-controlled strings.
+ */
+function safeEqual(a: string, b: string): boolean {
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export type RouterSyncKind = "script" | "directive";
+
+/**
+ * Builds the response for a router poll.
+ *
+ * Shared by /api/router/script and /api/router/sync.rsc so there is exactly
+ * one token check and one roster query. Returns 503 when the token is not
+ * configured and 403 when it does not match — the router logs both and keeps
+ * its previous access state.
+ */
+export async function buildRouterSyncResponse(
+  request: Request,
+  kind: RouterSyncKind
+): Promise<Response> {
+  const url = new URL(request.url);
+  const expected = process.env.ROUTER_SYNC_TOKEN?.trim();
+  const headers = {
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
+  };
+
+  if (!expected) {
+    return new Response(
+      kind === "script"
+        ? "# router sync not configured: set ROUTER_SYNC_TOKEN\n"
+        : "router sync not configured: set ROUTER_SYNC_TOKEN\n",
+      { status: 503, headers }
+    );
+  }
+
+  const provided = url.searchParams.get("token") ?? "";
+  if (provided.length !== expected.length || !safeEqual(provided, expected)) {
+    return new Response(kind === "script" ? "# forbidden\n" : "forbidden\n", {
+      status: 403,
+      headers,
+    });
+  }
+
+  const db = await getDb();
+  const businessFilter = url.searchParams.get("business")?.trim();
+  const businesses = businessFilter
+    ? [{ id: businessFilter }]
+    : (await db.query<{ id: string }>(`SELECT id FROM businesses ORDER BY created_at`)).rows;
+
+  const now = new Date().toISOString();
+  const parts: string[] = [];
+  for (const business of businesses) {
+    const roster = await loadRouterRoster(db, business.id);
+    parts.push(
+      kind === "script" ? renderRouterScript(roster, now) : renderHotspotDirective(roster, now)
+    );
+  }
+
+  return new Response(parts.join("\n"), { status: 200, headers });
 }

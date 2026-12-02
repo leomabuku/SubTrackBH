@@ -44,7 +44,7 @@ and `/tool fetch`, which behave the same on every RouterOS device.
 From any machine:
 
 ```bash
-curl -s "https://subtrack-bh-web.vercel.app/api/router/sync.rsc?token=<ROUTER_SYNC_TOKEN>"
+curl -s "https://subtrack-bh-web.vercel.app/api/router/script?token=<ROUTER_SYNC_TOKEN>"
 ```
 
 You should see a `:global stbAllowed {...}` / `:global stbCut {...}` pair with
