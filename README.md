@@ -6,6 +6,9 @@ SubTrack BH is a Kotlin/Jetpack Compose Android workspace for managing boarding-
 - `subscriber-app/`: Separate subscriber APK, displayed as **SubTrack BH**.
 - `core/`: Shared Android library for common models/utilities already used by the workspace.
 - `backend/`: Ktor backend preparation module for future payment-provider/webhook work.
+- `web/`: **Web platform** (Next.js) — admin dashboard, subscriber portal, and the
+  DPO Pay by Network payment integration (MTN MoMo, Airtel Money, Zamtel, cards).
+  See [web/README.md](web/README.md).
 - `firebase/`: Firestore collection and security-rule guidance.
 
 > **Project status:** Active development. Payment-provider integrations are placeholders and must not be used to confirm real payments.
@@ -60,6 +63,7 @@ SubTrackBH/
 |-- subscriber-app/  Subscriber Android application
 |-- core/            Shared Android library and domain rules
 |-- backend/         Ktor backend preparation module
+|-- web/             Next.js web platform + payment gateway integration
 |-- firebase/        Firebase model and integration guidance
 |-- tools/           Local audit and validation utilities
 `-- docs/            Extended project documentation

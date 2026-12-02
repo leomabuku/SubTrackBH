@@ -1,0 +1,35 @@
+{
+  "name": "subtrack-bh-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SubTrack BH web platform: admin dashboard, subscriber portal, and payment gateway (DPO Pay by Network + simulator)",
+  "scripts": {
+    "dev": "next dev -H 0.0.0.0 -p 3000",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 3000",
+    "typecheck": "tsc --noEmit",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:seed": "tsx scripts/seed.ts",
+    "db:seed:sql": "tsx scripts/export-seed-sql.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "bcryptjs": "^3.0.3",
+    "jose": "^6.2.19",
+    "next": "15.5.29",
+    "pg": "^8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.19",
+    "tsx": "^4.19.2",
+    "typescript": "^5.9.3"
+  }
+}

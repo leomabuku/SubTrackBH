@@ -1,0 +1,29 @@
+import type { Metadata, Viewport } from "next";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: {
+    default: "SubTrack BH",
+    template: "%s · SubTrack BH",
+  },
+  description:
+    "SubTrack BH — boarding-house internet subscription management with mobile money and card payments (MTN MoMo, Airtel Money, Zamtel, cards).",
+  applicationName: "SubTrack BH",
+  manifest: "/manifest.webmanifest",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#1457e1",
+  width: "device-width",
+  initialScale: 1,
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <html lang="en">
+      <body>{children}</body>
+    </html>
+  );
+}
