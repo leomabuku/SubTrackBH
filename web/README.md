@@ -31,6 +31,7 @@ created under `web/.pglite/` and seeded with demo data:
 |---|---|
 | Admin dashboard (`/admin`) | `admin@subtrack.test` / `admin12345` |
 | Subscriber portal (`/portal`) | phone `0977 100 001`…`0977 100 008` / PIN `1234` |
+| Cross-app PIN demo (`/portal`) | phone `0999 000 111` / PIN `5678` — hash stored in the Android format |
 
 Demo data is fictional. Subscriber `Peter Mwape` (260977100008) has a forced PIN
 change to demo that flow.
@@ -55,9 +56,13 @@ npm run db:seed:sql         # (see scripts/export-seed-sql.ts) print seed as SQL
   TEXT UUIDs; timestamps are ISO-8601 UTC TEXT. No extensions or triggers, so
   the same DDL works on both engines.
 - **Auth**: admin email+password (bcrypt) and subscriber phone+PIN
-  (PBKDF2-SHA256, mirroring the Android `PinHasher` salted-hash approach).
-  Sessions are HS256 JWTs in httpOnly cookies (`jose`). Subscriber logins get a
-  5-attempt / 15-minute lockout, like the Android apps.
+  (PBKDF2-SHA256). Sessions are HS256 JWTs in httpOnly cookies (`jose`).
+  Subscriber logins get a 5-attempt / 15-minute lockout, like the Android apps.
+  **Cross-app PIN compatibility**: the web verifier also accepts the PIN hashes
+  written by the Android apps (`core` `PinHasher`: `<salt-b64>:<hash-b64>` with
+  1000× SHA-256, and the legacy unsalted hex digest), and transparently upgrades
+  them to PBKDF2 on successful login — so one subscriber credential works in
+  the mobile apps and the web portal alike.
 - **Payments**: provider-abstracted (`src/lib/gateway/`):
   - `SimulatedGateway` (default) — full checkout experience inside the app for
     demos and development; settles through the same confirmation pipeline.
