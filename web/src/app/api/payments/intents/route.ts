@@ -3,38 +3,11 @@ import { getDb } from "@/lib/db";
 import { jsonError, isErrorResponse, readJson, requireSubscriber, str } from "@/lib/auth/guard";
 import { getBaseUrl } from "@/lib/app-url";
 import { createPaymentIntent, PaymentServiceError } from "@/lib/services/payments";
+import { publicIntent } from "@/lib/services/public-intent";
 import type { PaymentChannel } from "@/lib/gateway";
 import { PAYMENT_CHANNELS } from "@/lib/gateway";
 
 export const dynamic = "force-dynamic";
-
-export function publicIntent(row: {
-  id: string;
-  company_ref: string;
-  status: string;
-  amount_minor: number;
-  currency: string;
-  channel: string;
-  provider: string;
-  checkout_url: string | null;
-  created_at: string;
-  completed_at: string | null;
-  failure_reason: string | null;
-}) {
-  return {
-    id: row.id,
-    companyRef: row.company_ref,
-    status: row.status,
-    amountMinor: row.amount_minor,
-    currency: row.currency,
-    channel: row.channel,
-    provider: row.provider,
-    checkoutUrl: row.checkout_url,
-    createdAt: row.created_at,
-    completedAt: row.completed_at,
-    failureReason: row.failure_reason,
-  };
-}
 
 /**
  * Subscriber-initiated Pay Now: creates a payment intent and returns the

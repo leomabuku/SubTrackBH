@@ -3,7 +3,7 @@ import { getDb } from "@/lib/db";
 import { jsonError, isErrorResponse, requireAdmin, requireSubscriber } from "@/lib/auth/guard";
 import { verifySessionToken, ADMIN_COOKIE, SUBSCRIBER_COOKIE } from "@/lib/auth/session";
 import { cookies } from "next/headers";
-import { publicIntent } from "../route";
+import { publicIntent } from "@/lib/services/public-intent";
 import type { IntentRow } from "@/lib/services/payments";
 
 export const dynamic = "force-dynamic";

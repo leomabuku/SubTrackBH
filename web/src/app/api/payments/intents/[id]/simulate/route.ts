@@ -3,7 +3,7 @@ import { getDb } from "@/lib/db";
 import { jsonError, isErrorResponse, readJson, requireSubscriber, str } from "@/lib/auth/guard";
 import { newId, nowIso } from "@/lib/ids";
 import { settleIntent, type IntentRow } from "@/lib/services/payments";
-import { publicIntent } from "../../route";
+import { publicIntent } from "@/lib/services/public-intent";
 import type { VerifyOutcome } from "@/lib/gateway";
 
 export const dynamic = "force-dynamic";
