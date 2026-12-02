@@ -221,4 +221,10 @@ export const SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_tickets_subscriber ON support_tickets(subscriber_id, status)`,
   `CREATE INDEX IF NOT EXISTS idx_notifications_subscriber ON notifications(subscriber_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_expenses_business ON expenses(business_id, spent_on)`,
+
+  // ── Google sign-in (subscriber portal) ──
+  // Added via ALTER so existing databases pick the columns up on migrate.
+  `ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS google_sub TEXT`,
+  `ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS avatar_url TEXT`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_subscribers_google_sub ON subscribers(google_sub) WHERE google_sub IS NOT NULL`,
 ];

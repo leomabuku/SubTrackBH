@@ -9,6 +9,8 @@ async function main(): Promise<void> {
     await db.query(stmt);
   }
   console.log(`[subtrack] schema applied on ${db.kind} (${SCHEMA_STATEMENTS.length} statements)`);
+  // pglite keeps handles open; exit explicitly so the script terminates.
+  process.exit(0);
 }
 
 main().catch((err) => {

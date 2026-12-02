@@ -357,3 +357,101 @@ export function MarkReadButton({ notificationId }: { notificationId: string }) {
     </button>
   );
 }
+export function GoogleLinkForm({
+  email,
+  name,
+}: {
+  email: string | null;
+  name: string | null;
+}) {
+  const router = useRouter();
+  const [phone, setPhone] = useState("");
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <form
+      className="card w-full max-w-sm p-6"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError(null);
+        const res = await fetch("/api/auth/google/link", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone, pin }),
+        });
+        const data = await res.json().catch(() => ({}));
+        setBusy(false);
+        if (!res.ok) {
+          setError((data as { error?: string }).error ?? "Could not link your account");
+          return;
+        }
+        if ((data as { pinChangeRequired?: boolean }).pinChangeRequired) {
+          router.push("/portal/settings?change=1");
+        } else {
+          router.push("/portal");
+        }
+        router.refresh();
+      }}
+    >
+      <h1 className="text-xl font-black text-slate-900">Link your account</h1>
+      <p className="mt-2 text-sm text-slate-600">
+        You signed in with Google
+        {name ? <> as <span className="font-semibold">{name}</span></> : null}
+        {email ? <> (<span className="font-semibold">{email}</span>)</> : null}.
+      </p>
+      <p className="mt-2 text-sm text-slate-500">
+        Confirm it&apos;s you by entering the phone number and PIN registered with your
+        provider. This is a one-time step — after that, Google sign-in goes straight in.
+      </p>
+      <div className="mt-5 space-y-4">
+        <div>
+          <label className="label" htmlFor="link-phone">Phone number</label>
+          <input id="link-phone" className="input" inputMode="tel" autoComplete="tel" required placeholder="0977 100 001"
+            value={phone} onChange={(e) => setPhone(e.target.value)} />
+        </div>
+        <div>
+          <label className="label" htmlFor="link-pin">PIN</label>
+          <input id="link-pin" className="input" type="password" inputMode="numeric" autoComplete="current-password" required
+            value={pin} onChange={(e) => setPin(e.target.value)} />
+        </div>
+        <button className="btn-primary w-full" disabled={busy}>
+          {busy ? "Linking…" : "Link & sign in"}
+        </button>
+        {error ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
+      </div>
+    </form>
+  );
+}
+
+export function UnlinkGoogleButton() {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <div>
+      <button
+        className="btn-secondary"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          const res = await fetch("/api/auth/subscriber/unlink-google", { method: "POST" });
+          setBusy(false);
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            setError((data as { error?: string }).error ?? "Could not unlink");
+            return;
+          }
+          router.refresh();
+        }}
+      >
+        {busy ? "Unlinking…" : "Unlink Google"}
+      </button>
+      {error ? <p className="mt-2 text-sm text-red-700">{error}</p> : null}
+    </div>
+  );
+}

@@ -69,7 +69,41 @@ npm run db:seed:sql         # (see scripts/export-seed-sql.ts) print seed as SQL
   - `DpoGateway` — real **DPO Pay by Network v6** XML integration
     (`createToken` → hosted checkout → `verifyToken`).
 
-### Payment confirmation rules (security)
+### Google sign-in (subscriber portal)
+
+Subscribers can sign in with their Google account instead of (or in addition
+to) phone+PIN. Existing records were created by the office, so a Google
+identity is attached to a record only when:
+
+1. the record already carries that Google account (`sub` claim) — returning
+   user, straight in;
+2. `GOOGLE_LINK_MODE=auto` (default) and the **Google-verified email** matches
+   an unlinked record's email; or
+3. the user confirms **once** with the record's phone + PIN on `/portal/link`.
+
+There is no self-registration: billing records belong to the provider's
+office, so unmatched Google accounts are told to contact it. Phone+PIN keeps
+working as a fallback at all times, and a subscriber can unlink Google from
+Settings.
+
+**Setup** (one-time, ~5 minutes):
+
+1. [Google Cloud Console](https://console.cloud.google.com/apis/credentials) →
+   create an **OAuth client ID** → *Web application*.
+2. Authorized redirect URIs:
+   - `https://<your-domain>/api/auth/google/callback`
+   - `http://localhost:3000/api/auth/google/callback` (development)
+3. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the environment
+   (Vercel → Project → Settings → Environment Variables, or `web/.env`).
+   The button appears automatically once both are set.
+4. Optionally set `GOOGLE_LINK_MODE=pin` to force the one-time phone+PIN
+   confirmation even when emails match.
+
+Captured profile data: Google `sub` (stable id, stored in
+`subscribers.google_sub`), name, email, avatar (`subscribers.avatar_url`).
+Nothing else is requested (scopes: `openid email profile`).
+
+## Payment confirmation rules (security)
 
 Per `PAYMENT_INTEGRATION_READINESS.md` in the repo root:
 
@@ -148,6 +182,7 @@ depends on the merchant account; confirm with your DPO account manager
 | Capability | Android admin | Android subscriber | Web admin | Web portal |
 |---|---|---|---|---|
 | Phone+PIN login / lockout | ✅ | ✅ | — (email+password) | ✅ |
+| **Google sign-in** | ❌ (Firebase planned) | ❌ (planned) | — | ✅ |
 | Forced PIN change | ✅ | ✅ | PIN reset | ✅ |
 | Subscribers / rooms / plans | ✅ | — | ✅ | — |
 | Subscription windows | ✅ | view | ✅ | view |
@@ -164,8 +199,31 @@ depends on the merchant account; confirm with your DPO account manager
 The Android apps remain the offline-first local tools; the web platform is the
 online source of truth for payments and a full-featured companion elsewhere.
 
+On Android, Google sign-in would come through the existing Firebase groundwork
+(Firebase Auth Google provider + backend verification of the ID token against
+the same `subscribers.google_sub` column). The web portal is the first surface
+with Google sign-in; the linking model there is the template for the apps.
+
+## Planned: MikroTik payment-gated internet access
+
+Future integration (router not purchased yet): gate hotspot/PPP access on
+payment status. The data model already supports it —
+
+- `subscribers.status` (`ACTIVE` / `SUSPENDED` / `ARCHIVED`) is the natural
+  "internet allowed" flag;
+- invoice/payment settlement (the `settleIntent` pipeline and manual payment
+  recording) is where a status flip should happen;
+- a MikroTik RouterOS integration would then push each subscriber's access on
+  payment (e.g. RouterOS API `/ppp/secret` or Hotspot user profiles: enable +
+  set a comment/expiry on payment, disable on suspension).
+
+When the router exists, this becomes a small backend service (or Supabase
+Edge Function) polling/subscribing to payment events and calling the RouterOS
+API over the LAN — no schema changes expected beyond an optional
+`router_identity` column per subscriber.
+
 ## Environment variables
 
 See `.env.example` — everything is documented there. Only
-`SESSION_SECRET`, `SUPABASE_DB_URL` and DPO production credentials are secrets;
-the public DPO sandbox token is safe to use for testing.
+`SESSION_SECRET`, `SUPABASE_DB_URL`, Google OAuth secrets and DPO production
+credentials are secrets; the public DPO sandbox token is safe to use for testing.
