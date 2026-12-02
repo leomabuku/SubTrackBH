@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1457e1" />
+    <title>Offline · SubTrack BH</title>
+    <style>
+      :root { color-scheme: light; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+      }
+      .card {
+        max-width: 26rem;
+        margin: 1.5rem;
+        padding: 2rem;
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 1rem;
+        text-align: center;
+      }
+      .mark {
+        width: 3.5rem;
+        height: 3.5rem;
+        margin: 0 auto 1.25rem;
+        border-radius: 1rem;
+        background: #1457e1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
+      p { margin: 0 0 1.5rem; color: #64748b; font-size: 0.9375rem; line-height: 1.5; }
+      button {
+        font: inherit;
+        font-weight: 600;
+        color: #fff;
+        background: #1457e1;
+        border: 0;
+        border-radius: 0.625rem;
+        padding: 0.625rem 1.25rem;
+        cursor: pointer;
+      }
+      button:active { background: #1049bd; }
+      .hint { margin-top: 1rem; font-size: 0.8125rem; color: #94a3b8; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="mark" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 192 192" fill="none">
+          <path d="M48 128c0-26 22-48 48-48s48 22 48 48" stroke="#fff" stroke-width="14" stroke-linecap="round"/>
+          <path d="M68 128c0-15 13-28 28-28s28 13 28 28" stroke="#8ecdff" stroke-width="12" stroke-linecap="round"/>
+          <circle cx="96" cy="132" r="10" fill="#fff"/>
+          <path d="M96 40v18M74 46l8 14M118 46l-8 14" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <h1>You&rsquo;re offline</h1>
+      <p>
+        SubTrack BH needs a connection to show your subscription, invoices and payments.
+        Reconnect and try again — your account data is safe on the server.
+      </p>
+      <button type="button" onclick="location.reload()">Try again</button>
+      <div class="hint">Payments and balance changes always require a live connection.</div>
+    </div>
+  </body>
+</html>
