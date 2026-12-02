@@ -16,9 +16,11 @@ import {
 } from "@/components/ui";
 import {
   RecordPaymentForm,
+  RenewSubscriptionButton,
   ResetPinForm,
   SubscriberStatusForm,
 } from "@/components/admin-forms";
+import { GRACE_DAYS, windowAccess } from "@/lib/billing";
 
 export const dynamic = "force-dynamic";
 
@@ -103,6 +105,19 @@ export default async function SubscriberDetailPage({
     outstandingByInvoice.set(inv.id, Math.max(0, inv.amount_minor - paid));
   }
 
+  // Newest window wins regardless of the query's ordering.
+  const latestWindow =
+    windows.rows.length > 0
+      ? windows.rows.reduce((a, b) => (new Date(b.ends_at) > new Date(a.ends_at) ? b : a))
+      : undefined;
+  const access = windowAccess(latestWindow);
+  const accessAccent =
+    access.state === "active"
+      ? "text-emerald-600"
+      : access.state === "grace"
+        ? "text-amber-600"
+        : "text-red-600";
+
   return (
     <div>
       <div className="mb-2 text-sm">
@@ -114,15 +129,44 @@ export default async function SubscriberDetailPage({
         action={<SubscriberStatusForm subscriberId={subscriber.id} status={subscriber.status} />}
       />
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Portal login" value={subscriber.phone} hint={subscriber.phone_alt ? `alt ${subscriber.phone_alt}` : undefined} />
         <StatCard
           label="Outstanding"
           value={formatMoney(outstanding)}
           accent={outstanding > 0 ? "text-amber-600" : "text-emerald-600"}
         />
-        <StatCard label="Status" value={subscriber.status} />
+        <StatCard label="Account status" value={subscriber.status} />
+        <StatCard
+          label="Service access"
+          value={access.label}
+          accent={accessAccent}
+          hint={
+            access.state === "grace"
+              ? `${access.daysLeft} day${access.daysLeft === 1 ? "" : "s"} of the ${GRACE_DAYS}-day grace period left`
+              : access.hint
+          }
+        />
       </div>
+
+      {access.state !== "active" ? (
+        <div
+          className={`mt-4 rounded-xl px-4 py-3 text-sm ring-1 ${
+            access.state === "grace"
+              ? "bg-amber-50 text-amber-800 ring-amber-200"
+              : "bg-red-50 text-red-800 ring-red-200"
+          }`}
+        >
+          <div className="font-semibold">{access.label}: {access.hint}</div>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <RenewSubscriptionButton subscriberId={subscriber.id} />
+            <span className="text-xs opacity-80">
+              Raises the next window anchored to the previous window&rsquo;s end date, so the
+              grace days already used count towards the new period.
+            </span>
+          </div>
+        </div>
+      ) : null}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <div className="space-y-6">

@@ -83,6 +83,17 @@ export default function LandingPage() {
       </main>
 
       <footer className="border-t border-slate-800 px-6 py-6 text-center text-xs text-slate-500">
+        <div className="mb-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+          <Link href="/terms" className="font-medium text-slate-400 hover:text-brand-400">
+            Terms &amp; Conditions
+          </Link>
+          <Link href="/fair-use" className="font-medium text-slate-400 hover:text-brand-400">
+            Fair Use Policy
+          </Link>
+          <Link href="/refund-policy" className="font-medium text-slate-400 hover:text-brand-400">
+            Refund &amp; Cancellation Policy
+          </Link>
+        </div>
         SubTrack BH · Works on desktop, tablet and phone — installable as an app (PWA) ·
         Companion Android apps: SubTrack BH Admin &amp; SubTrack BH
       </footer>

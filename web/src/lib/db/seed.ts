@@ -54,22 +54,29 @@ interface SubscriberSeed {
 
 export function planSeeds(): PlanSeed[] {
   return [
-    { id: "pl_basic", name: "Basic 10Mbps", description: "1 device, 10 Mbps shared", amountMinor: 25_000, devices: 1 },
-    { id: "pl_standard", name: "Standard 20Mbps", description: "2 devices, 20 Mbps shared", amountMinor: 40_000, devices: 2 },
-    { id: "pl_premium", name: "Premium 50Mbps", description: "4 devices, 50 Mbps shared", amountMinor: 70_000, devices: 4 },
+    // One package only: K150 unlimited per 30-day window, subject to the
+    // Fair Use Policy. The retired speed tiers are kept out of fresh installs.
+    {
+      id: "pl_unlimited_k150",
+      name: "Unlimited K150",
+      description:
+        "Unlimited internet for one 30-day subscription window. K150 flat rate. Subject to the Fair Use Policy.",
+      amountMinor: 15_000,
+      devices: 1,
+    },
   ];
 }
 
 export function subscriberSeeds(): SubscriberSeed[] {
   return [
-    { id: "sub_s1", name: "Chanda Mwansa", phone: "260977100001", room: "rm_r1", plan: "pl_standard", status: "ACTIVE", joinedDays: -120, windowStart: -10, windowEnd: 20 },
-    { id: "sub_s2", name: "Bwalya Kapinga", phone: "260977100002", room: "rm_r2", plan: "pl_basic", status: "ACTIVE", joinedDays: -200, windowStart: -45, windowEnd: -15, invoice: undefined },
-    { id: "sub_s3", name: "Mulenga Chileshe", phone: "260966100003", room: "rm_r3", plan: "pl_premium", status: "ACTIVE", joinedDays: -90, windowStart: -25, windowEnd: 5, invoice: { paidMinor: 70_000, paidDaysAgo: 24, method: "MTN_MOMO" } },
-    { id: "sub_s4", name: "Natason Kalaba", phone: "260955100004", room: "rm_r4", plan: "pl_standard", status: "ACTIVE", joinedDays: -60, windowStart: -5, windowEnd: 25, invoice: { paidMinor: 40_000, paidDaysAgo: 4, method: "AIRTEL_MONEY" } },
-    { id: "sub_s5", name: "Grace Mutale", phone: "260977100005", room: "rm_r5", plan: "pl_basic", status: "SUSPENDED", joinedDays: -300, windowStart: -60, windowEnd: -30 },
-    { id: "sub_s6", name: "Emmanuel Banda", phone: "260966100006", room: "rm_r6", plan: "pl_standard", status: "ACTIVE", joinedDays: -150, windowStart: -15, windowEnd: 15, invoice: { paidMinor: 20_000, paidDaysAgo: 10, method: "CASH", note: "Part payment at office" } },
-    { id: "sub_s7", name: "Jessica Zulu", phone: "260955100007", room: "rm_r1", plan: "pl_basic", status: "ACTIVE", joinedDays: -3, windowStart: -3, windowEnd: 27 },
-    { id: "sub_s8", name: "Peter Mwape", phone: "260977100008", room: "rm_r2", plan: "pl_premium", status: "ACTIVE", joinedDays: -80, windowStart: -20, windowEnd: 10, pinChangeRequired: true },
+    { id: "sub_s1", name: "Chanda Mwansa", phone: "260977100001", room: "rm_r1", plan: "pl_unlimited_k150", status: "ACTIVE", joinedDays: -120, windowStart: -10, windowEnd: 20 },
+    { id: "sub_s2", name: "Bwalya Kapinga", phone: "260977100002", room: "rm_r2", plan: "pl_unlimited_k150", status: "ACTIVE", joinedDays: -200, windowStart: -45, windowEnd: -15, invoice: undefined },
+    { id: "sub_s3", name: "Mulenga Chileshe", phone: "260966100003", room: "rm_r3", plan: "pl_unlimited_k150", status: "ACTIVE", joinedDays: -90, windowStart: -25, windowEnd: 5, invoice: { paidMinor: 15_000, paidDaysAgo: 24, method: "MTN_MOMO" } },
+    { id: "sub_s4", name: "Natason Kalaba", phone: "260955100004", room: "rm_r4", plan: "pl_unlimited_k150", status: "ACTIVE", joinedDays: -60, windowStart: -5, windowEnd: 25, invoice: { paidMinor: 15_000, paidDaysAgo: 4, method: "AIRTEL_MONEY" } },
+    { id: "sub_s5", name: "Grace Mutale", phone: "260977100005", room: "rm_r5", plan: "pl_unlimited_k150", status: "SUSPENDED", joinedDays: -300, windowStart: -60, windowEnd: -30 },
+    { id: "sub_s6", name: "Emmanuel Banda", phone: "260966100006", room: "rm_r6", plan: "pl_unlimited_k150", status: "ACTIVE", joinedDays: -150, windowStart: -15, windowEnd: 15, invoice: { paidMinor: 10_000, paidDaysAgo: 10, method: "CASH", note: "Part payment at office" } },
+    { id: "sub_s7", name: "Jessica Zulu", phone: "260955100007", room: "rm_r1", plan: "pl_unlimited_k150", status: "ACTIVE", joinedDays: -3, windowStart: -3, windowEnd: 27 },
+    { id: "sub_s8", name: "Peter Mwape", phone: "260977100008", room: "rm_r2", plan: "pl_unlimited_k150", status: "ACTIVE", joinedDays: -80, windowStart: -20, windowEnd: 10, pinChangeRequired: true },
   ];
 }
 

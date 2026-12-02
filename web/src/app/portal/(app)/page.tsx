@@ -11,6 +11,7 @@ import {
   formatMoney,
 } from "@/components/ui";
 import { MarkReadButton } from "@/components/portal-forms";
+import { GRACE_DAYS, windowAccess } from "@/lib/billing";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "My account" };
@@ -65,7 +66,14 @@ export default async function PortalHomePage() {
   const subscriber = me.rows[0];
   if (!subscriber) return null;
   const window = windows.rows[0];
+  const access = windowAccess(window);
   const unpaidCount = openInvoices.rows[0]?.n ?? 0;
+  const accessAccent =
+    access.state === "active"
+      ? "text-emerald-600"
+      : access.state === "grace"
+        ? "text-amber-600"
+        : "text-red-600";
 
   return (
     <div>
@@ -95,9 +103,9 @@ export default async function PortalHomePage() {
         />
         <StatCard
           label="Connection status"
-          value={subscriber.status === "ACTIVE" ? "Active" : subscriber.status}
-          accent={subscriber.status === "ACTIVE" ? "text-emerald-600" : "text-amber-600"}
-          hint={subscriber.status === "ACTIVE" ? "Service is running" : "Contact the office"}
+          value={access.label}
+          accent={accessAccent}
+          hint={access.state === "active" ? "Service is running" : access.hint}
         />
         <StatCard
           label="Current window"
@@ -105,6 +113,25 @@ export default async function PortalHomePage() {
           hint={window ? `until ${formatDate(window.ends_at)} · ${formatMoney(window.amount_minor)}` : "No subscription window"}
         />
       </div>
+
+      {access.state === "grace" ? (
+        <div className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          <span className="font-semibold">Your subscription window has ended.</span> You are in
+          the {GRACE_DAYS}-day grace period — <span className="font-semibold">{access.daysLeft} day{access.daysLeft === 1 ? "" : "s"} left</span>. Pay now to keep your internet;
+          after the grace period your access is cut until you resubscribe.
+          <Link href="/portal/pay" className="ml-1 font-semibold underline">Pay now</Link>.
+        </div>
+      ) : null}
+
+      {access.state === "suspended" ? (
+        <div className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-900 ring-1 ring-red-200">
+          <span className="font-semibold">Your internet access is suspended.</span> The grace
+          period ended on {access.graceEndsAt ? formatDate(access.graceEndsAt) : "—"}. Settle
+          your outstanding balance to resubscribe — note that the days already used count
+          towards your new subscription period.
+          <Link href="/portal/pay" className="ml-1 font-semibold underline">Resubscribe now</Link>.
+        </div>
+      ) : null}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <section>

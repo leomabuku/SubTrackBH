@@ -386,6 +386,37 @@ export function GenerateInvoicesButton({ subscriberId }: { subscriberId?: string
 
 /* ─────────────────────── Plans & rooms ─────────────────────── */
 
+export function RenewSubscriptionButton({ subscriberId }: { subscriberId: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="flex items-center gap-3">
+      <button
+        className="btn-secondary"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setMsg(null);
+          setError(null);
+          const res = await postJson(`/api/admin/subscribers/${subscriberId}/renew`, {});
+          setBusy(false);
+          if (!res.ok) setError(res.error ?? "Renewal failed");
+          else {
+            setMsg(`New window raised — invoice ${String(res.invoiceNumber)}.`);
+            router.refresh();
+          }
+        }}
+      >
+        {busy ? "Raising window…" : "Renew / resubscribe"}
+      </button>
+      {msg ? <span className="text-sm text-emerald-700">{msg}</span> : null}
+      {error ? <span className="text-sm text-red-600">{error}</span> : null}
+    </div>
+  );
+}
+
 export function CreatePlanForm() {
   const router = useRouter();
   const [form, setForm] = useState({ name: "", description: "", amount: "", cycleDays: "30", devices: "1", extraFee: "" });
