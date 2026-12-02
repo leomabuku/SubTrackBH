@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { jsonError, readJson } from "@/lib/auth/guard";
-import { verifyPin } from "@/lib/auth/pin";
+import { hashPin, needsPinUpgrade, verifyPin } from "@/lib/auth/pin";
 import { normalizePhone } from "@/lib/auth/phone";
 import {
   SESSION_MAX_AGE_SECONDS,
@@ -72,10 +72,14 @@ export async function POST(request: Request) {
     return jsonError(401, `Invalid phone number or PIN (${MAX_FAILURES - failures} attempts left)`);
   }
 
-  // Successful login clears the failure counters.
+  // Successful login clears the failure counters and transparently upgrades
+  // legacy Android PIN hash formats to the web platform's PBKDF2 format.
+  const pinHash = needsPinUpgrade(subscriber.pin_hash) ? hashPin(pin) : subscriber.pin_hash;
   await db.query(
-    `UPDATE subscribers SET login_failures = 0, locked_until = NULL, updated_at = $2 WHERE id = $1`,
-    [subscriber.id, new Date().toISOString()]
+    `UPDATE subscribers
+     SET login_failures = 0, locked_until = NULL, pin_hash = $2, updated_at = $3
+     WHERE id = $1`,
+    [subscriber.id, pinHash, new Date().toISOString()]
   );
 
   const token = await signSession({
