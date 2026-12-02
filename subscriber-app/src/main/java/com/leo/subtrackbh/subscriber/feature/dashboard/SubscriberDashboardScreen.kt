@@ -24,6 +24,7 @@ import com.leo.subtrackbh.core.data.local.entity.PaymentProvider
 import com.leo.subtrackbh.core.data.local.entity.SupportTicketCategory
 import com.leo.subtrackbh.core.util.CurrencyUtils
 import com.leo.subtrackbh.core.util.DateUtils
+import com.leo.subtrackbh.core.domain.billing.SubscriptionAccessPolicy
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,6 +95,7 @@ fun SubscriberDashboardScreen(viewModel: SubscriberDashboardViewModel, onLogout:
                         }
                     }
                 }
+                item { AccessStatusCard(state.access) }
             }
             item {
                 Text("Pay subscription", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -189,6 +191,59 @@ private fun PaymentChannelCard(
         }
     }
 }
+
+/**
+ * Internet access status, straight from [SubscriptionAccessPolicy] — the same
+ * rules the web app applies and the MikroTik hotspot sync enforces.
+ *
+ * Green  = window running, full access.
+ * Amber  = window ended, 7-day grace, still online but pay now.
+ * Red    = grace over, connection cut until the subscriber resubscribes.
+ */
+@Composable
+private fun AccessStatusCard(access: SubscriptionAccessPolicy.AccessInfo) {
+    val container = when (access.state) {
+        SubscriptionAccessPolicy.Access.ACTIVE -> MaterialTheme.colorScheme.secondaryContainer
+        SubscriptionAccessPolicy.Access.GRACE -> MaterialTheme.colorScheme.tertiaryContainer
+        SubscriptionAccessPolicy.Access.SUSPENDED -> MaterialTheme.colorScheme.errorContainer
+        SubscriptionAccessPolicy.Access.NONE -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val onContainer = when (access.state) {
+        SubscriptionAccessPolicy.Access.ACTIVE -> MaterialTheme.colorScheme.onSecondaryContainer
+        SubscriptionAccessPolicy.Access.GRACE -> MaterialTheme.colorScheme.onTertiaryContainer
+        SubscriptionAccessPolicy.Access.SUSPENDED -> MaterialTheme.colorScheme.onErrorContainer
+        SubscriptionAccessPolicy.Access.NONE -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val internet = when (access.state) {
+        SubscriptionAccessPolicy.Access.ACTIVE -> "Internet: connected"
+        SubscriptionAccessPolicy.Access.GRACE -> "Internet: connected (grace period)"
+        SubscriptionAccessPolicy.Access.SUSPENDED -> "Internet: disconnected"
+        SubscriptionAccessPolicy.Access.NONE -> "Internet: not subscribed"
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = container),
+        elevation = CardDefaults.cardElevation(0.dp)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(access.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = onContainer)
+            Text(internet, style = MaterialTheme.typography.labelLarge, color = onContainer)
+            if (access.state == SubscriptionAccessPolicy.Access.GRACE) {
+                Text(
+                    "$accessLabelDaysLeft",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = onContainer
+                )
+            }
+            Text(access.hint, style = MaterialTheme.typography.bodySmall, color = onContainer)
+        }
+    }
+}
+
+private val SubscriptionAccessPolicy.AccessInfo.accessLabelDaysLeft: String
+    get() = "Pay within $graceDaysLeft day${if (graceDaysLeft == 1) "" else "s"} to keep the connection"
 
 @Composable private fun SectionTitle(title: String, count: Int) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

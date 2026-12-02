@@ -10,6 +10,7 @@ import com.leo.subtrackbh.core.data.local.dao.SubscriptionWindowDao
 import com.leo.subtrackbh.core.data.local.entity.*
 import com.leo.subtrackbh.core.data.repository.SubscriberRepository
 import com.leo.subtrackbh.core.data.repository.SupportTicketRepository
+import com.leo.subtrackbh.core.domain.billing.SubscriptionAccessPolicy
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import com.leo.subtrackbh.subscriber.data.cloud.SubscriberCloudRepository
@@ -24,7 +25,13 @@ data class SubscriberDashboardUiState(
     val ticketMessage: String = "",
     val ticketCategory: SupportTicketCategory = SupportTicketCategory.INTERNET_DOWN,
     val message: String? = null,
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    /**
+     * Where this subscriber stands right now, derived from the newest window by
+     * [SubscriptionAccessPolicy] — the same rules the web app and the MikroTik
+     * hotspot sync use. See docs/ANDROID_PARITY.md.
+     */
+    val access: SubscriptionAccessPolicy.AccessInfo = SubscriptionAccessPolicy.access(null)
 )
 
 class SubscriberDashboardViewModel(
@@ -69,9 +76,37 @@ class SubscriberDashboardViewModel(
             receipts = snapshot.receipts.filter { !it.isVoided && it.deletedAt == null },
             windows = snapshot.windows.filter { it.deletedAt == null }.sortedByDescending { it.startDateMillis },
             tickets = snapshot.tickets,
-            isLoading = false
+            isLoading = false,
+            access = accessFor(snapshot.windows)
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubscriberDashboardUiState())
+
+    companion object {
+        /**
+         * Derives the access state from the subscriber's windows.
+         *
+         * Only windows that have already started count: a QUEUED window is the
+         * next period, not the current one. An EXPIRED or SUSPENDED window cuts
+         * access immediately, matching the web `window.status === 'EXPIRED'`
+         * rule and the admin "expire" action.
+         */
+        internal fun accessFor(windows: List<SubscriptionWindowEntity>, nowMillis: Long = System.currentTimeMillis()): SubscriptionAccessPolicy.AccessInfo {
+            val current = windows
+                .filter { it.deletedAt == null && it.startDateMillis <= nowMillis }
+                .maxByOrNull { it.endDateMillis }
+                ?: return SubscriptionAccessPolicy.access(null)
+
+            val expiredByStatus = current.dateStatus == WindowDateStatus.EXPIRED ||
+                current.dateStatus == WindowDateStatus.SUSPENDED
+
+            return SubscriptionAccessPolicy.access(
+                windowEndMillis = current.endDateMillis,
+                windowStartMillis = current.startDateMillis,
+                expiredByStatus = expiredByStatus,
+                nowMillis = nowMillis
+            )
+        }
+    }
 
     fun onTicketMessageChange(value: String) { form.value = form.value.copy(ticketMessage = value, message = null) }
     fun onTicketCategoryChange(value: SupportTicketCategory) { form.value = form.value.copy(ticketCategory = value, message = null) }
