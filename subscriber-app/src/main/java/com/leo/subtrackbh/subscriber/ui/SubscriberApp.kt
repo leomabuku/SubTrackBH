@@ -65,7 +65,9 @@ fun SubscriberApp() {
                     SubscriberDashboardScreen(
                         viewModel = vm,
                         onLogout = {
-                            com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
+                            // Without google-services.json there is no Firebase
+                            // session to clear; local sign-out still applies.
+                            runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().signOut() }
                             navController.navigate(SubscriberRoutes.LOGIN) {
                                 popUpTo(0) { inclusive = true }
                             }

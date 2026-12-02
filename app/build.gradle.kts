@@ -2,7 +2,6 @@
 
 plugins {
     id("com.android.application")
-    id("com.google.gms.google-services")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
@@ -21,6 +20,21 @@ fun localString(name: String): String =
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
 
+
+// ── Firebase config pre-flight ───────────────────────────────────────────────
+// google-services.json carries the Firebase project id and API key, so it is
+// gitignored on purpose. The plugin is therefore applied only when the file is
+// present: a fresh clone builds and runs offline, and cloud sync + push switch
+// on the moment the file is dropped in. See docs/ANDROID_SETUP.md.
+val hasGoogleServices = file("google-services.json").exists()
+if (!hasGoogleServices) {
+    logger.warn("")
+    logger.warn("SubTrack BH: ${project.name}/google-services.json is MISSING.")
+    logger.warn("  Firebase console -> Project settings -> Your apps -> google-services.json")
+    logger.warn("  Place it at: ${file("google-services.json").absolutePath}")
+    logger.warn("  Until then the app builds and runs, but cloud sync and push are off.")
+    logger.warn("")
+}
 android {
     namespace = "com.leo.subtrackbh"
     compileSdk = 35
@@ -122,4 +136,11 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+}
+
+// Apply the Google Services plugin only when the config file is present — see
+// the pre-flight block above. Without it the project still builds and runs;
+// cloud sync and push notifications stay disabled until you add the file.
+if (hasGoogleServices) {
+    apply(plugin = "com.google.gms.google-services")
 }

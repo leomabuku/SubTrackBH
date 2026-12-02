@@ -13,10 +13,31 @@ import kotlinx.coroutines.tasks.await
 
 class SubscriberCloudRepository(
     private val context: Context,
-    private val database: SubscriberDatabase,
-    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance()
+    private val database: SubscriberDatabase
 ) {
+    /**
+     * Firebase handles are resolved on FIRST USE, not at construction.
+     *
+     * `google-services.json` is (correctly) not committed — it carries the
+     * Firebase project id and API key — so a fresh clone must still build,
+     * launch and work offline. Resolving lazily means a missing config only
+     * disables cloud sync, with a message that says what to do, instead of
+     * crashing the app at startup.
+     */
+    private val firestore: FirebaseFirestore by lazy {
+        firebaseOrUnavailable("Firestore") { FirebaseFirestore.getInstance() }
+    }
+    private val auth: FirebaseAuth by lazy {
+        firebaseOrUnavailable("Auth") { FirebaseAuth.getInstance() }
+    }
+
+    private inline fun <T> firebaseOrUnavailable(feature: String, block: () -> T): T =
+        runCatching(block).getOrElse {
+            throw IllegalStateException(
+                "Cloud features need subscriber-app/google-services.json — see docs/ANDROID_SETUP.md",
+                it
+            )
+        }
     suspend fun refreshForSignedInUser(): Long {
         val user = auth.currentUser ?: error("Sign in with Google first")
         val email = user.email?.lowercase() ?: error("Google account has no email")
